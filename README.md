@@ -1,19 +1,7 @@
 # peLinks
 
 peLinks is a port of [ELinks](https://github.com/rkd77/elinks) to Windows
-CE 2.0 on the HP 360LX. It uses the ELinks text renderer in a native
-window that fits the 360LX’s 640 × 240 grey screen.
-
-Open an HTML file from CompactFlash or browse over the connection
-you already use in Windows CE. I want to use infrared on my 360LX. Serial
-PPP and supported network adapters use the same TCP/IP connection
-in the browser.
-
-Let me know what works and what doesn’t by opening an issue here.
-Include the 360LX connection you used if the problem is online.
-
-Enjoy!<br>
-Dan
+CE 2.0 on the HP 360LX. 
 
 ![A local HTML page open in peLinks](doc/screenshots/local-page.png)
 
