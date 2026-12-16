@@ -1,5 +1,4 @@
-CE_PREFIX ?= /mnt/scratch/pMail/wine-evc3
-PMAIL ?= ../pMail
+CE_PREFIX ?= $(HOME)/.wine-evc3
 WINE = WINEPREFIX="$(CE_PREFIX)" WINEDEBUG=-all wine
 CE_BIN = C:\evc3\cd1\WCE\WCE200\BIN
 CE_INC = C:\evc3\cd2\HPC30SDK\INCLUDE
@@ -10,7 +9,7 @@ win = $(subst /,\,$(1))
 CE_DEFS = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200 /DUNICODE /D_UNICODE
 CE_COMPILE = $(WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /Gy $(CE_DEFS)
 CE_CPP = cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute \
-	-Ice/compat -I$(PMAIL)/ce/libc -Ice -I$(ELINKS_SRC) -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP
+	-Ice/compat -Ice/build-tools/libc -Ice -I$(ELINKS_SRC) -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP
 
 ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/parser.c \
 	document/docdata.c document/document.c document/format.c document/forms.c \
@@ -28,7 +27,7 @@ NATIVE_OBJECTS = $(addprefix $(OUT)/,pelinks.obj runtime.obj arith.obj support.o
 	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj browser_save.obj)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
 	ce/browser_cookie.c ce/browser_form.c ce/image_decode.c)
-CONVERTER = $(PMAIL)/tools/c99to89.py
+CONVERTER = ce/build-tools/c99to89.py
 
 .DEFAULT_GOAL := all
 .PHONY: all

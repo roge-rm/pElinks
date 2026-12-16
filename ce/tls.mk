@@ -1,12 +1,10 @@
-# The pMail checkout supplies the upstream Mbed TLS 3.6 source and the host
-# C99 preprocessor shim, independently of the peLinks TLS adapter.
-CE_MBEDTLS ?= $(PMAIL)/third_party/mbedtls
+CE_MBEDTLS ?= third_party/mbedtls
 TLS_LIBRARY = $(filter-out debug.c ssl_debug_helpers_generated.c ssl_ticket.c ssl_tls13_server.c,\
 	$(notdir $(wildcard $(CE_MBEDTLS)/library/*.c)))
 TLS_OBJECTS = $(OUT)/tls/tls.obj $(OUT)/tls_platform.obj $(OUT)/tls_arith.obj $(OUT)/tls_mla.obj \
 	$(addprefix $(OUT)/tls/mbedtls/,$(TLS_LIBRARY:.c=.obj))
 TLS_CPP = cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute \
-	-I$(PMAIL)/ce/libc -Ice -Ice/compat -I$(CE_MBEDTLS)/include -I$(CE_MBEDTLS)/library \
+	-Ice/build-tools/libc -Ice -Ice/compat -I$(CE_MBEDTLS)/include -I$(CE_MBEDTLS)/library \
 	-DPM_CE_CPP -DMBEDTLS_CONFIG_FILE='"tls_mbedtls_config.h"'
 
 $(OUT)/tls/tls.c: ce/tls.c $(CONVERTER) ce/tls.mk

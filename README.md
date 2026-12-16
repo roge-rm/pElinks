@@ -9,6 +9,10 @@ CE 2.0 on the HP 360LX.
 
 ![Find highlights text on a page](doc/screenshots/find.png)
 
+![Editing a multiline field on the page](doc/screenshots/form-editing.png)
+
+![A greyscale image on an HTTPS page](doc/screenshots/inline-images.png)
+
 Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
 
 ## Use it
@@ -36,9 +40,11 @@ are off when you start peLinks.
 ## Build
 
 The CE build uses the SH3 tools from eMbedded Visual Tools 3.0 under Wine.
-See the [build instructions](ce/README.md) for the pMail toolchain and
-Mbed TLS source paths.
+See the [build instructions](ce/README.md) for the compiler and SDK setup.
+The build tools and Mbed TLS source are included in this repository.
 
 The [ELinks tree](upstream/) includes the renderer and the changes needed
 to build it for CE. The peLinks window, networking and CE build are in
-[ce/](ce/). See [COPYING](upstream/COPYING) for licensing.
+[ce/](ce/). peLinks is distributed under [GPLv2](upstream/COPYING).
+The [build tools](ce/build-tools/COPYING) and
+[Mbed TLS](third_party/mbedtls/LICENSE) include their own licence notices.

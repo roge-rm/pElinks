@@ -86,7 +86,7 @@ def main():
                         help="CA source date (YYYY-MM-DD)")
     parser.add_argument("--ca-license", type=Path, help="licence text for the CA source")
     parser.add_argument("--mbedtls-license", type=Path,
-                        default=ROOT.parent / "pMail/third_party/mbedtls/LICENSE")
+                        default=ROOT / "third_party/mbedtls/LICENSE")
     args = parser.parse_args()
     try:
         write_package(args)

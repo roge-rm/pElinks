@@ -3,14 +3,21 @@
 From the repository root, build the SH3 executable for the HP 360LX.
 
 ```sh
-heavy build make -f ce/Makefile
+make -f ce/Makefile
 ```
 
-The build uses pMail's eMbedded Visual Tools 3.0 compiler and H/PC 2000 SDK
-under Wine, plus pMail's C99 conversion script and compiler headers. Set
-`PMAIL` if the source checkout is outside `../pMail`, and `CE_PREFIX` if the
-Wine prefix is outside `/mnt/scratch/pMail/wine-evc3`. The build makes its
-own import library from the HP 360LX ROM ordinals recorded by pMail.
+The build uses Microsoft's eMbedded Visual Tools 3.0 SH3 compiler and
+H/PC 2000 SDK under Wine. Set `CE_PREFIX` to your Wine prefix if it differs
+from `~/.wine-evc3`. In that prefix, the defaults expect the compiler
+under `C:\evc3\cd1\WCE\WCE200\BIN` and the SDK headers under
+`C:\evc3\cd2\HPC30SDK\INCLUDE`. Pass `CE_BIN` and `CE_INC` to make if
+your layout differs. The build makes its own import library from the
+HP 360LX ROM ordinals.
+
+Use GNU Make, GNU cpp, Python 3 and Pillow on the build host. The
+[C99 converter and preprocessing headers](build-tools/) and
+[Mbed TLS 3.6.8 source](../third_party/mbedtls/) are included. Set
+`CE_MBEDTLS` to use a different compatible source tree.
 
 Copy `build/ce/peLinks.exe` to the 360LX or its CompactFlash card. Open
 or Ctrl+O opens a local HTML file up to 128 KB. Tab and Shift+Tab move
@@ -62,6 +69,3 @@ different PEM bundle, pass `--pem PATH`. Keep the seed private and
 generate a new one for each device. peLinks updates it before an HTTPS
 connection, so it needs write access to that file. Set the date and time
 on the 360LX before using HTTPS.
-
-The CE build uses Mbed TLS 3.6 sources from pMail's vendor directory by
-default. Set `CE_MBEDTLS` to another compatible source tree if needed.
