@@ -3,11 +3,13 @@
 peLinks is a port of [ELinks](https://github.com/rkd77/elinks) to Windows
 CE 2.0 on the HP 360LX. 
 
-![Editing a multiline field on the page](doc/screenshots/form-editing.png)
+![The HP 360LX section on Wikipedia](doc/screenshots/wikipedia-360lx.png)
 
-![A greyscale image on an HTTPS page](doc/screenshots/inline-images.png)
+![Typing in Wikipedia’s search field](doc/screenshots/wikipedia-search.png)
 
 Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
+The [Wikipedia article text](https://en.wikipedia.org/wiki/HP_300LX#360LX)
+is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Use it
 
