@@ -3,12 +3,6 @@
 peLinks is a port of [ELinks](https://github.com/rkd77/elinks) to Windows
 CE 2.0 on the HP 360LX. 
 
-![A local HTML page open in peLinks](doc/screenshots/local-page.png)
-
-![An HTTPS page open in peLinks](doc/screenshots/https.png)
-
-![Find highlights text on a page](doc/screenshots/find.png)
-
 ![Editing a multiline field on the page](doc/screenshots/form-editing.png)
 
 ![A greyscale image on an HTTPS page](doc/screenshots/inline-images.png)
