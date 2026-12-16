@@ -4,27 +4,29 @@ WINE = WINEPREFIX="$(CE_PREFIX)" WINEDEBUG=-all wine
 CE_BIN = C:\evc3\cd1\WCE\WCE200\BIN
 CE_INC = C:\evc3\cd2\HPC30SDK\INCLUDE
 OUT = build/ce
+ELINKS_SRC = upstream/src
 win = $(subst /,\,$(1))
 
 CE_DEFS = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200 /DUNICODE /D_UNICODE
 CE_COMPILE = $(WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /Gy $(CE_DEFS)
 CE_CPP = cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute \
-	-Ice/compat -I$(PMAIL)/ce/libc -Ice -Isrc -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP
+	-Ice/compat -I$(PMAIL)/ce/libc -Ice -I$(ELINKS_SRC) -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP
 
-UPSTREAM = src/bfu/listmenu.c src/bfu/menu.c src/cookies/parser.c \
-	src/document/docdata.c src/document/document.c src/document/format.c src/document/forms.c \
-	src/document/options.c src/document/refresh.c src/document/renderer.c \
-	src/document/html/frames.c src/document/html/iframes.c src/document/html/parse-meta-refresh.c \
-	src/document/html/parser.c src/document/html/renderer.c src/document/html/tables.c \
-	src/document/plain/renderer.c \
-	$(wildcard src/document/html/parser/*.c) src/intl/charsets.c src/intl/width.c \
-	src/protocol/date.c src/protocol/header.c src/protocol/protocol.c src/protocol/uri.c \
-	src/terminal/color.c src/util/base64.c src/util/color.c src/util/conv.c src/util/hash.c \
-	src/util/memlist.c src/util/snprintf.c src/util/string.c src/util/time.c
+ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/parser.c \
+	document/docdata.c document/document.c document/format.c document/forms.c \
+	document/options.c document/refresh.c document/renderer.c \
+	document/html/frames.c document/html/iframes.c document/html/parse-meta-refresh.c \
+	document/html/parser.c document/html/renderer.c document/html/tables.c \
+	document/plain/renderer.c \
+	intl/charsets.c intl/width.c \
+	protocol/date.c protocol/header.c protocol/protocol.c protocol/uri.c \
+	terminal/color.c util/base64.c util/color.c util/conv.c util/hash.c \
+	util/memlist.c util/snprintf.c util/string.c util/time.c)
+ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
 NATIVE_OBJECTS = $(addprefix $(OUT)/,pelinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
 	library.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj browser_save.obj)
-CORE_OBJECTS = $(patsubst %.c,$(OUT)/%.obj,$(UPSTREAM) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
+CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
 	ce/browser_cookie.c ce/browser_form.c)
 CONVERTER = $(PMAIL)/tools/c99to89.py
 
@@ -35,19 +37,19 @@ all: $(OUT)/peLinks.exe
 $(OUT):
 	mkdir -p $@
 
-NATIVE_HEADERS = $(wildcard ce/*.h ce/compat/*.h ce/compat/sys/*.h src/*.h \
-	src/config/*.h src/intl/*.h src/osdep/*.h src/osdep/*/*.h src/terminal/*.h src/util/*.h)
+NATIVE_HEADERS = $(wildcard ce/*.h ce/compat/*.h ce/compat/sys/*.h $(ELINKS_SRC)/*.h \
+	$(ELINKS_SRC)/config/*.h $(ELINKS_SRC)/intl/*.h $(ELINKS_SRC)/osdep/*.h $(ELINKS_SRC)/osdep/*/*.h $(ELINKS_SRC)/terminal/*.h $(ELINKS_SRC)/util/*.h)
 
 $(NATIVE_OBJECTS): $(OUT)/%.obj: ce/%.c $(NATIVE_HEADERS) ce/Makefile | $(OUT)
-	$(CE_COMPILE) /D_CRTIMP= /DHAVE_CONFIG_H /I"$(CE_INC)" /Ice /I"ce\compat" /Isrc \
+	$(CE_COMPILE) /D_CRTIMP= /DHAVE_CONFIG_H /I"$(CE_INC)" /Ice /I"ce\compat" /I"$(call win,$(ELINKS_SRC))" \
 		/Fo"$(call win,$@)" "$(call win,$<)"
 
-$(OUT)/%.c: %.c $(CONVERTER) ce/Makefile
+$(OUT)/core/%.c: %.c $(CONVERTER) ce/Makefile
 	@mkdir -p $(@D)
-	$(CE_CPP) -MMD -MF $@.d -MT $@ $< > $@.i
+	$(CE_CPP) -MMD -MP -MF $@.d -MT $@ $< > $@.i
 	python3 $(CONVERTER) $@.i $@
 
-$(CORE_OBJECTS): $(OUT)/%.obj: $(OUT)/%.c
+$(CORE_OBJECTS): $(OUT)/core/%.obj: $(OUT)/core/%.c
 	$(CE_COMPILE) /Fo"$(call win,$@)" "$(call win,$<)"
 
 .SECONDARY: $(CORE_OBJECTS:.obj=.c)

@@ -2,33 +2,31 @@
 
 ## Run from CompactFlash
 
-1. Extract the ZIP on your computer. Open a terminal in the extracted folder
-   and create a private HTTPS seed for this installation.
+1. Extract the ZIP on your computer. In the extracted folder, run
 
    ```sh
    python3 tls_setup.py seed pelinks.seed
    ```
 
-2. Copy `peLinks.exe`, `pelinks.ca` and `pelinks.seed` together to a folder on a
-   writable CompactFlash card. Keep the seed private. Generate a separate one
-   for every installation.
-3. Insert the card and double-click `peLinks.exe` in My Handheld PC. For local
-   HTML, use Open or Ctrl+O. Tab moves between links and Enter follows
-   the selected link. Up and Down scroll. Left goes Back and Right goes
-   Forward.
-4. Check the 360LX's date, time and time zone before opening HTTPS sites.
+2. Copy `peLinks.exe`, `pelinks.ca` and `pelinks.seed` to the same folder
+   on a writable CompactFlash card.
+3. Eject the card and insert it into the 360LX. Open `peLinks.exe` in
+   My Handheld PC. Check the date, time and time zone before opening HTTPS.
 
-Close peLinks before updating. Replace the executable and the public CA file
-in the same folder and keep your existing seed. To update only the trust file,
-make a new one on your computer and copy it over the old `pelinks.ca`.
+Generate a separate seed for each device. Keep it private. To update,
+close peLinks and replace `peLinks.exe` and `pelinks.ca` on the card.
+Keep your existing `pelinks.seed`.
+
+To update the trust file separately, make a new one on your computer and
+copy it over the old `pelinks.ca`.
 
 ```sh
 python3 tls_setup.py bundle pelinks.ca --pem public-roots.pem
 ```
 
 `CA-SOURCE.txt` records the source and date of the roots included in the ZIP.
-If the seed is lost, create a fresh one on your computer and copy it to the
-card. peLinks needs to be able to write to the seed file.
+If the seed is lost, generate a new one with the same command. Keep the
+card writable so peLinks can refresh it.
 
 ## Get online
 

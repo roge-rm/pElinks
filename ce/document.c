@@ -13,6 +13,7 @@
 #include "protocol/uri.h"
 #include "protocol/header.h"
 #include "terminal/draw.h"
+#include "util/box.h"
 #include "util/string.h"
 
 #include "browser_form.h"
@@ -154,6 +155,28 @@ static const struct link *page_link(const struct ce_page *page, int index)
 	if (index < 0 || index >= ce_page_link_count(page))
 		return NULL;
 	return &page->document->links[index];
+}
+
+int ce_page_link_bounds(const struct ce_page *page, int index, struct el_box *bounds)
+{
+	const struct link *link = page_link(page, index);
+	int left, right, top, bottom, i;
+
+	if (!link || !link->npoints)
+		return 0;
+	left = right = link->points[0].x;
+	top = bottom = link->points[0].y;
+	for (i = 1; i < link->npoints; ++i) {
+		int x = link->points[i].x;
+		int y = link->points[i].y;
+
+		left = int_min(left, x);
+		right = int_max(right, x);
+		top = int_min(top, y);
+		bottom = int_max(bottom, y);
+	}
+	set_box(bounds, left, top, right - left + 1, bottom - top + 1);
+	return 1;
 }
 
 int ce_page_link_row(const struct ce_page *page, int index)

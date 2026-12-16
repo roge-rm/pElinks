@@ -13,6 +13,8 @@ Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
 
 ## Use it
 
+Download the portable ZIP from [GitHub Releases](https://github.com/roge-rm/peLinks/releases).
+
 - Choose **Open** to open a local HTML file.
 - Press Ctrl+L to enter a web address. Press Enter to load it.
 - Choose **Connect** to dial a saved Remote Networking profile.
@@ -21,10 +23,9 @@ Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
 - Choose **Browse** for history, bookmarks, Find and **Save Page**.
 - Press Escape to stop loading.
 
-HTTPS uses TLS 1.2 and 1.3 on the 360LX. Set the device clock and keep the
-public CA bundle and your private HTTPS seed beside the executable. The
-[CompactFlash and connection guide](ce/INSTALL.md) covers setup, including
-direct infrared PPP.
+HTTPS uses TLS 1.2 and 1.3 on the 360LX. Set the device clock before
+browsing over HTTPS. The [CompactFlash and connection guide](ce/INSTALL.md)
+covers copying the browser to the card and setting up HTTPS and infrared PPP.
 
 peLinks is a text browser for local HTML and sites that serve HTML
 directly. The CE build leaves out JavaScript and inline images.
@@ -35,5 +36,6 @@ The CE build uses the SH3 tools from eMbedded Visual Tools 3.0 under Wine.
 See the [build instructions](ce/README.md) for the pMail toolchain and
 Mbed TLS source paths.
 
-The original [ELinks README](doc/upstream-readme.md) covers the upstream
-project. See [COPYING](COPYING) for licensing.
+The [ELinks tree](upstream/) includes the renderer and the changes needed
+to build it for CE. The peLinks window, networking and CE build are in
+[ce/](ce/). See [COPYING](upstream/COPYING) for licensing.

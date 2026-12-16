@@ -19,6 +19,8 @@
 #include "browser_memory.h"
 #include "browser_save.h"
 #include "compat/stdlib_extra.h"
+#include "util/box.h"
+
 #include "document.h"
 #include "http.h"
 #include "net_ras.h"
@@ -222,10 +224,60 @@ static int scroll_limit(void)
 	return page ? int_max(0, ce_page_height(page) - rows) : 0;
 }
 
-static void refresh(HWND window)
+static void page_rectangle(HWND window, RECT *rectangle)
 {
+	GetClientRect(window, rectangle);
+	rectangle->top = int_min(rectangle->bottom, NAV_HEIGHT);
+}
+
+static void refresh_page(HWND window)
+{
+	RECT rectangle;
+
 	current.top = int_max(0, int_min(current.top, scroll_limit()));
-	InvalidateRect(window, NULL, TRUE);
+	page_rectangle(window, &rectangle);
+	InvalidateRect(window, &rectangle, FALSE);
+}
+
+static void invalidate_cells(HWND window, int x, int y, int width, int height)
+{
+	RECT page_area, rectangle;
+
+	page_rectangle(window, &page_area);
+	rectangle.left = int_max(0, x) * cell_width;
+	rectangle.right = int_min(page_area.right, (x + width) * cell_width);
+	rectangle.top = NAV_HEIGHT + int_max(0, y - current.top) * cell_height;
+	rectangle.bottom = int_min(page_area.bottom, NAV_HEIGHT +
+				   int_min(rows, y + height - current.top) * cell_height);
+	if (rectangle.left < rectangle.right && rectangle.top < rectangle.bottom)
+		InvalidateRect(window, &rectangle, FALSE);
+}
+
+static void invalidate_link(HWND window, int link)
+{
+	struct el_box bounds;
+
+	if (ce_page_link_bounds(page, link, &bounds))
+		invalidate_cells(window, bounds.x, bounds.y, bounds.width, bounds.height);
+}
+
+static void scroll_page(HWND window, int old_top)
+{
+	RECT rectangle;
+	int delta;
+
+	current.top = int_max(0, int_min(current.top, scroll_limit()));
+	delta = old_top - current.top;
+	if (!delta)
+		return;
+	page_rectangle(window, &rectangle);
+	rectangle.bottom = int_min(rectangle.bottom, NAV_HEIGHT + rows * cell_height);
+
+	/* Leave pending paint in place and draw the new view from scratch. */
+	if (delta <= -rows || delta >= rows || GetUpdateRect(window, NULL, FALSE) ||
+	    !ScrollWindowEx(window, 0, delta * cell_height, &rectangle, &rectangle,
+			    NULL, NULL, SW_INVALIDATE))
+		refresh_page(window);
 }
 
 static void show_address(const char *url)
@@ -313,7 +365,7 @@ static int display_page(HWND window, const char *url, char *header, char *source
 		ce_history_visit(&history, &current, navigation);
 	show_address(current.url);
 	set_title(window);
-	refresh(window);
+	refresh_page(window);
 	return 1;
 }
 
@@ -676,16 +728,28 @@ static void find_text(HWND window, int again)
 		end_page_action(window);
 		if (!accepted)
 			return;
-		has_match = 0;
 	}
-	if (ce_browser_find(page, search_text, has_match ? &search_match : NULL, &result)) {
+	if (ce_browser_find(page, search_text, again && has_match ? &search_match : NULL, &result)) {
+		struct ce_match old_match = search_match;
+		int old_has_match = has_match;
+		int old_active = current.active;
+		int old_top = current.top;
+
 		search_match = result;
 		has_match = 1;
 		current.active = -1;
 		if (result.row < current.top || result.row >= current.top + rows)
 			current.top = result.row;
-		refresh(window);
+		scroll_page(window, old_top);
+		invalidate_link(window, old_active);
+		if (old_has_match)
+			invalidate_cells(window, old_match.column, old_match.row, old_match.width, 1);
+		invalidate_cells(window, result.column, result.row, result.width, 1);
 	} else {
+		if (!again && has_match) {
+			has_match = 0;
+			invalidate_cells(window, search_match.column, search_match.row, search_match.width, 1);
+		}
 		show_message(window, L"No matching text.");
 	}
 }
@@ -850,6 +914,8 @@ static void move_focus(HWND window, int step)
 {
 	int count = ce_page_link_count(page);
 	int row;
+	int old_active = current.active;
+	int old_top = current.top;
 
 	if (count <= 0)
 		return;
@@ -863,11 +929,17 @@ static void move_focus(HWND window, int step)
 		current.top = row;
 	else if (row >= current.top + rows)
 		current.top = row - rows + 1;
-	refresh(window);
+	scroll_page(window, old_top);
+	if (old_active != current.active) {
+		invalidate_link(window, old_active);
+		invalidate_link(window, current.active);
+	}
 }
 
 static void edit_form(HWND window, const struct el_form_control *control)
 {
+	struct ce_page *original_page = page;
+
 	switch (control->type) {
 	case FC_TEXT:
 	case FC_TEXTAREA:
@@ -932,12 +1004,26 @@ static void edit_form(HWND window, const struct el_form_control *control)
 			open_url_body(window, submission.url, NAV_OPEN, submission.body);
 		}
 		ce_form_submission_free(&submission);
-		break;
+		return;
 	}
 	default:
 		break;
 	}
-	refresh(window);
+	if (page == original_page) {
+		if (control->type == FC_RADIO || control->type == FC_RESET) {
+			int index;
+			int count = ce_page_link_count(page);
+
+			for (index = 0; index < count; ++index) {
+				const struct el_form_control *field = ce_page_form_control(page, index);
+
+				if (field && field->form == control->form)
+					invalidate_link(window, index);
+			}
+		} else {
+			invalidate_link(window, current.active);
+		}
+	}
 }
 
 static void follow_link(HWND window)
@@ -1017,39 +1103,61 @@ static void paint_page(HWND window)
 	PAINTSTRUCT paint;
 	HDC dc = BeginPaint(window, &paint);
 	HGDIOBJ old_font = SelectObject(dc, font);
+	HBRUSH background = GetSysColorBrush(COLOR_WINDOW);
+	RECT dirty = paint.rcPaint;
+	RECT blank = dirty;
+	int first_row = int_max(0, dirty.top - NAV_HEIGHT) / cell_height;
+	int row_end = int_min(rows, (int_max(0, dirty.bottom - NAV_HEIGHT) +
+					cell_height - 1) / cell_height);
 	int row;
 
-	if (page) {
-		for (row = 0; row < rows && current.top + row < ce_page_height(page); ++row) {
-			unsigned int length;
-			unsigned int column;
-			const struct screen_char *cells = ce_page_row(page, current.top + row, &length);
-			RECT rectangle;
+	blank.bottom = int_min(dirty.bottom, NAV_HEIGHT);
+	if (blank.top < blank.bottom)
+		FillRect(dc, &blank, background);
 
-			rectangle.left = 0;
-			rectangle.top = NAV_HEIGHT + row * cell_height;
-			rectangle.bottom = rectangle.top + cell_height;
-			for (column = 0; column < length && column < (unsigned int)columns; ++column) {
-				const struct screen_char *cell = &cells[column];
-				WCHAR glyph = cell_glyph(cell);
-				unsigned int fore = cell->c.color[0] & 15;
-				unsigned int back = TERM_COLOR_BACKGROUND_16(cell->c.color);
-				int selected = (current.active >= 0 &&
-					ce_page_link_has_cell(page, current.active, column, current.top + row)) ||
-					(has_match && search_match.row == current.top + row &&
-					 column >= (unsigned int)search_match.column &&
-					 column < (unsigned int)(search_match.column + search_match.width));
+	for (row = first_row; row < row_end; ++row) {
+		unsigned int length = 0;
+		int document_row = current.top + row;
+		const struct screen_char *cells = page ? ce_page_row(page, document_row, &length) : NULL;
+		int first_column = int_max(0, dirty.left) / cell_width;
+		int column_end = int_min(int_min(columns, length),
+					 (dirty.right + cell_width - 1) / cell_width);
+		int column;
+		RECT rectangle;
 
-				rectangle.right = rectangle.left + cell_width;
-				SetTextColor(dc, selected ? RGB(255, 255, 255) : ce_colour(fore));
-				SetBkColor(dc, selected ? RGB(0, 0, 0) :
-					   (back == 7 ? RGB(255, 255, 255) : ce_colour(back)));
-				ExtTextOut(dc, rectangle.left, rectangle.top, ETO_OPAQUE | ETO_CLIPPED,
-					   &rectangle, &glyph, 1, NULL);
-				rectangle.left = rectangle.right;
-			}
+		rectangle.left = first_column * cell_width;
+		rectangle.top = NAV_HEIGHT + row * cell_height;
+		rectangle.bottom = rectangle.top + cell_height;
+		for (column = first_column; column < column_end; ++column) {
+			const struct screen_char *cell = &cells[column];
+			WCHAR glyph = cell_glyph(cell);
+			unsigned int fore = cell->c.color[0] & 15;
+			unsigned int back = TERM_COLOR_BACKGROUND_16(cell->c.color);
+			int selected = (current.active >= 0 &&
+					ce_page_link_has_cell(page, current.active, column, document_row)) ||
+					(has_match && search_match.row == document_row &&
+					 column >= search_match.column &&
+					 column < search_match.column + search_match.width);
+
+			rectangle.right = rectangle.left + cell_width;
+			SetTextColor(dc, selected ? RGB(255, 255, 255) : ce_colour(fore));
+			SetBkColor(dc, selected ? RGB(0, 0, 0) :
+				   (back == 7 ? RGB(255, 255, 255) : ce_colour(back)));
+			ExtTextOut(dc, rectangle.left, rectangle.top, ETO_OPAQUE | ETO_CLIPPED,
+				   &rectangle, &glyph, 1, NULL);
+			rectangle.left = rectangle.right;
 		}
+		rectangle.left = int_max(dirty.left, rectangle.left);
+		rectangle.right = dirty.right;
+		if (rectangle.left < rectangle.right)
+			FillRect(dc, &rectangle, background);
 	}
+
+	blank.top = int_max(dirty.top, NAV_HEIGHT + rows * cell_height);
+	blank.bottom = dirty.bottom;
+	if (blank.top < blank.bottom)
+		FillRect(dc, &blank, background);
+
 	if (old_font)
 		SelectObject(dc, old_font);
 	EndPaint(window, &paint);
@@ -1109,7 +1217,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			else if (page)
 				open_url(window, current.url, NAV_RELAYOUT);
 		}
-		refresh(window);
+		refresh_page(window);
 		return 0;
 	}
 	case WM_COMMAND: {
@@ -1149,6 +1257,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		}
 		break;
+	case WM_ERASEBKGND:
+		return 1;
 	case WM_PAINT:
 		paint_page(window);
 		return 0;
@@ -1166,7 +1276,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		}
 		break;
-	case WM_KEYDOWN:
+	case WM_KEYDOWN: {
+		int old_top = current.top;
+
 		if (GetKeyState(VK_CONTROL) < 0) {
 			switch (wparam) {
 			case 'B': show_bookmarks(window); return 0;
@@ -1224,15 +1336,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		default:
 			return DefWindowProc(window, message, wparam, lparam);
 		}
-		refresh(window);
+		scroll_page(window, old_top);
 		return 0;
+	}
 	case WM_LBUTTONDOWN:
 		SetFocus(window);
 		if (page && HIWORD(lparam) >= NAV_HEIGHT) {
 			int link = ce_page_link_at(page, LOWORD(lparam) / cell_width,
 						   current.top + (HIWORD(lparam) - NAV_HEIGHT) / cell_height);
+			int old_active = current.active;
+
 			current.active = link;
-			refresh(window);
+			if (old_active != link) {
+				invalidate_link(window, old_active);
+				invalidate_link(window, link);
+			}
 			follow_link(window);
 		}
 		return 0;
@@ -1275,6 +1393,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	char url[URL_CAPACITY];
 
 	(void)previous;
+	(void)show;
 	ce_heap_init();
 	browser_instance = instance;
 	library = ce_library_open();
@@ -1298,7 +1417,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		area.right = GetSystemMetrics(SM_CXSCREEN);
 		area.bottom = GetSystemMetrics(SM_CYSCREEN);
 	}
-	window = CreateWindow(window_class.lpszClassName, L"peLinks", WS_CAPTION | WS_SYSMENU,
+	window = CreateWindow(window_class.lpszClassName, L"peLinks", WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
 			      area.left, area.top, area.right - area.left, area.bottom - area.top,
 			      NULL, NULL, instance, NULL);
 	if (!window)
@@ -1306,7 +1425,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	small_icon = (HICON)LoadImage(instance, icon_resource, IMAGE_ICON, 16, 16, 0);
 	if (small_icon)
 		SendMessage(window, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
-	ShowWindow(window, show);
+	ShowWindow(window, SW_SHOW);
+	MoveWindow(window, area.left, area.top, area.right - area.left,
+		   area.bottom - area.top, TRUE);
 	if (*arguments) {
 		unsigned int length;
 		int quoted = *arguments == L'"';

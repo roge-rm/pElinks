@@ -92,8 +92,16 @@ def make_bundle(output, source):
 
 def make_seed(output):
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(output, flags, 0o600), "wb") as seed:
-        seed.write(secrets.token_bytes(48))
+    contents = secrets.token_bytes(48)
+    fd = os.open(output, flags, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as seed:
+            seed.write(contents)
+            seed.flush()
+            os.fsync(seed.fileno())
+    except OSError:
+        output.unlink(missing_ok=True)
+        raise
 
 
 def main():

@@ -22,6 +22,7 @@ EXPORTS
     EndPaint @172 NONAME
     EnterCriticalSection @173 NONAME
     ExtTextOutW @192 NONAME
+    FillRect @198 NONAME
     FlushFileBuffers @207 NONAME
     GetClientRect @232 NONAME
     GetDC @248 NONAME
@@ -41,6 +42,7 @@ EXPORTS
     GetSystemTime @328 NONAME
     GetTextMetricsW @333 NONAME
     GetTickCount @336 NONAME
+    GetUpdateRect @339 NONAME
     GetWindowLongW @346 NONAME
     GetWindowTextW @349 NONAME
     GlobalMemoryStatus @352 NONAME
@@ -69,6 +71,7 @@ EXPORTS
     ReadFile @596 NONAME
     RegisterClassW @620 NONAME
     ReleaseDC @632 NONAME
+    ScrollWindowEx @653 NONAME
     SelectObject @655 NONAME
     SendMessageW @659 NONAME
     SetBkColor @665 NONAME

@@ -2,6 +2,7 @@
 #define PELINKS_CE_DOCUMENT_H
 
 struct ce_page;
+struct el_box;
 struct screen_char;
 struct el_form_control;
 struct ce_form_submission;
@@ -13,6 +14,7 @@ const struct screen_char *ce_page_row(const struct ce_page *page, int row, unsig
 int ce_page_height(const struct ce_page *page);
 int ce_page_fragment(const struct ce_page *page);
 int ce_page_link_count(const struct ce_page *page);
+int ce_page_link_bounds(const struct ce_page *page, int link, struct el_box *bounds);
 int ce_page_link_row(const struct ce_page *page, int link);
 int ce_page_link_at(const struct ce_page *page, int column, int row);
 int ce_page_link_has_cell(const struct ce_page *page, int link, int column, int row);

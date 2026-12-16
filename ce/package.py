@@ -13,6 +13,7 @@ from tls_setup import make_bundle
 
 
 ROOT = Path(__file__).resolve().parent.parent
+UPSTREAM = ROOT / "upstream"
 
 
 def check_executable(image):
@@ -32,7 +33,7 @@ def check_executable(image):
 
 
 def stb_notice():
-    header = (ROOT / "src/terminal/stb_image.h").read_text(encoding="utf-8")
+    header = (UPSTREAM / "src/terminal/stb_image.h").read_text(encoding="utf-8")
     start = header.index("ALTERNATIVE A - MIT License")
     end = header.index("ALTERNATIVE B - Public Domain", start)
     return header[start:end].rstrip("-\n") + "\n"
@@ -62,8 +63,8 @@ def write_package(args):
         "CA-SOURCE.txt": ca_notice,
         "INSTALL.md": (ROOT / "ce/INSTALL.md").read_bytes(),
         "tls_setup.py": (ROOT / "ce/tls_setup.py").read_bytes(),
-        "notices/AUTHORS": (ROOT / "AUTHORS").read_bytes(),
-        "notices/ELinks-COPYING.txt": (ROOT / "COPYING").read_bytes(),
+        "notices/AUTHORS": (UPSTREAM / "AUTHORS").read_bytes(),
+        "notices/ELinks-COPYING.txt": (UPSTREAM / "COPYING").read_bytes(),
         "notices/Mbed-TLS-LICENSE.txt": args.mbedtls_license.read_bytes(),
         "notices/stb-image.txt": stb_notice(),
         "notices/ca-source.pem": original_pem,
