@@ -17,6 +17,7 @@
 #include "util/string.h"
 
 #include "browser_form.h"
+#include "library.h"
 
 #include "document.h"
 
@@ -24,12 +25,90 @@ struct ce_page {
 	struct document *document;
 	struct cache_entry entry;
 	struct ce_form_edit *edits;
+	struct ce_inline_image images[CE_PAGE_IMAGE_LIMIT];
+	int image_count;
 };
 
 static void draw_form(struct ce_page *page, const struct el_form_control *control,
 		      const struct link *link);
 
-struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length, int width)
+static char *add_inline_image(void *context, char *url, int columns, int rows)
+{
+	struct ce_page *page = context;
+	struct ce_inline_image *image;
+	protocol_T protocol = page->entry.uri->protocol;
+
+	if (page->image_count >= CE_PAGE_IMAGE_LIMIT || strlen(url) >= CE_LIBRARY_URL_SIZE)
+		return NULL;
+	if (protocol == PROTOCOL_FILE) {
+		if (c_strncasecmp(url, "file:///", 8))
+			return NULL;
+	} else if (c_strncasecmp(url, "https://", 8) &&
+		   (protocol != PROTOCOL_HTTP || c_strncasecmp(url, "http://", 7))) {
+		return NULL;
+	}
+	image = &page->images[page->image_count++];
+	image->url = url;
+	image->columns = columns;
+	image->rows = rows;
+	return (char *)image;
+}
+
+static void locate_inline_images(struct ce_page *page)
+{
+	struct el_box boxes[CE_PAGE_IMAGE_LIMIT];
+	int counts[CE_PAGE_IMAGE_LIMIT] = { 0 };
+	int row, index, retained = 0;
+	struct document *document = page->document;
+
+	if (!page->image_count)
+		return;
+	for (row = 0; row < document->height; ++row) {
+		struct line *line = &document->data[row];
+		unsigned int column;
+
+		for (column = 0; column < line->length; ++column) {
+			struct screen_char *cell = &line->ch.chars[column];
+
+			if (!(cell->attr & SCREEN_ATTR_UNSEARCHABLE))
+				continue;
+			for (index = 0; index < page->image_count; ++index) {
+				struct el_box *box = &boxes[index];
+
+				if (cell->number != &page->images[index])
+					continue;
+				if (!counts[index]++) {
+					set_box(box, column, row, 1, 1);
+				} else {
+					int right = int_max(box->x + box->width, column + 1);
+
+					box->x = int_min(box->x, column);
+					box->width = right - box->x;
+					box->height = row - box->y + 1;
+				}
+				cell->number = NULL;
+				break;
+			}
+		}
+	}
+	for (index = 0; index < page->image_count; ++index) {
+		struct ce_inline_image *image = &page->images[index];
+		const struct el_box *box = &boxes[index];
+
+		if (counts[index] == image->columns * image->rows &&
+		    box->width == image->columns && box->height == image->rows) {
+			image->column = box->x;
+			image->row = box->y;
+			page->images[retained++] = *image;
+		} else {
+			free(image->url);
+		}
+	}
+	page->image_count = retained;
+}
+
+struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length,
+			       int width, int height, int show_images)
 {
 	struct ce_page *page = calloc(1, sizeof(*page));
 	struct document_options options = { 0 };
@@ -47,6 +126,7 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 
 	options.default_form_input_size = HTML_DEFAULT_INPUT_SIZE;
 	options.document_width = width;
+	options.box.height = height;
 	options.color_mode = COLOR_MODE_16;
 	options.cp = options.assume_cp = get_cp_index("UTF-8");
 	options.color_flags = COLOR_ENSURE_CONTRAST;
@@ -61,6 +141,13 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	options.default_color.image_link = 0x000080;
 	options.framename = "";
 	options.dump = 1;
+	options.image_link.display_style = 2;
+	options.image_link.label_maxlen = 64;
+	if (show_images) {
+		options.images = 1;
+		options.inline_image_context = page;
+		options.add_inline_image = add_inline_image;
+	}
 	type = header ? parse_header(header, "Content-Type", NULL) : NULL;
 	if (type && !c_strncasecmp(type, "text/plain", 10) &&
 	    (!type[10] || type[10] == ';' || type[10] == ' '))
@@ -81,6 +168,7 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	else
 		render_html_document(&page->entry, page->document, &buffer);
 	page->entry.head = NULL;
+	locate_inline_images(page);
 	sort_links(page->document);
 	for (index = 0; index < page->document->nlinks; ++index) {
 		const struct link *link = &page->document->links[index];
@@ -94,6 +182,8 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 
 void ce_close_page(struct ce_page *page)
 {
+	int index;
+
 	if (!page)
 		return;
 	if (page->document) {
@@ -101,8 +191,20 @@ void ce_close_page(struct ce_page *page)
 		object_unlock(page->document);
 		done_document(page->document);
 	}
+	for (index = 0; index < page->image_count; ++index)
+		free(page->images[index].url);
 	done_uri(page->entry.uri);
 	free(page);
+}
+
+int ce_page_image_count(const struct ce_page *page)
+{
+	return page ? page->image_count : 0;
+}
+
+const struct ce_inline_image *ce_page_image(const struct ce_page *page, int index)
+{
+	return index >= 0 && index < ce_page_image_count(page) ? &page->images[index] : NULL;
 }
 
 const char *ce_page_title(const struct ce_page *page)
@@ -121,6 +223,11 @@ const struct screen_char *ce_page_row(const struct ce_page *page, int row, unsig
 	line = &page->document->data[row];
 	*length = line->length;
 	return line->ch.chars;
+}
+
+int ce_page_has_form_edits(const struct ce_page *page)
+{
+	return page->edits != NULL;
 }
 
 int ce_page_height(const struct ce_page *page)
@@ -289,12 +396,20 @@ static void draw_form(struct ce_page *page, const struct el_form_control *contro
 	for (index = from; index < to; ++index) {
 		unicode_val_T glyph = '_';
 
-		if (cursor < end) {
+		if (cursor < end && (control->type != FC_TEXTAREA ||
+				    (*cursor != '\r' && *cursor != '\n'))) {
 			glyph = utf8_to_unicode(&cursor, end);
 			if (glyph == '\r' || glyph == '\n' || glyph == '\t')
 				glyph = ' ';
 			if (control->type == FC_PASSWORD)
 				glyph = '*';
+		}
+		if (control->type == FC_TEXTAREA && index + 1 < to &&
+		    link->points[index + 1].y != link->points[index].y) {
+			if (cursor < end && *cursor == '\r')
+				++cursor;
+			if (cursor < end && *cursor == '\n')
+				++cursor;
 		}
 		form_glyph(page->document, link->points + index, glyph);
 	}

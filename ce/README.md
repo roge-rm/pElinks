@@ -14,7 +14,10 @@ own import library from the HP 360LX ROM ordinals recorded by pMail.
 
 Copy `build/ce/peLinks.exe` to the 360LX or its CompactFlash card. Open
 or Ctrl+O opens a local HTML file up to 128 KB. Tab and Shift+Tab move
-through links and form fields. Enter opens the selected link or control.
+through links and form fields. Click a text field or tab to it to type in
+place. Enter saves a single-line field. In a text area, Enter starts a
+new line. Tab saves and moves on, and Escape cancels the current edit.
+Enter opens the selected link or activates the selected button.
 Use Up and Down to scroll, Left to go Back and Right to go Forward.
 
 Use Ctrl+L or the address field to enter an address, then press Enter
@@ -32,6 +35,14 @@ URL-encoded POST. HTTP responses and downloads can be up to 512 KB
 after decompression. The title shows the bytes received during a
 transfer. If the response exceeds the rendering budget, peLinks
 keeps the page already open.
+
+Choose Browse > Show Images to load pictures below their labels. This
+is off when peLinks starts. Images load one at a time after the text.
+Escape stops the remaining pictures. peLinks displays up to six JPEG,
+PNG or GIF images per page. It displays the first frame of a GIF.
+The limit is 256 KiB per image. Images in tables, preformatted text and
+image maps use labels. If you've edited a form, the setting takes effect
+on the next page.
 
 The [installation guide](INSTALL.md) covers CompactFlash and network setup.
 

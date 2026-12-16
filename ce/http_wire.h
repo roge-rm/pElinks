@@ -27,12 +27,13 @@ struct ce_http_wire {
 	int trailer_length;
 	int interim_count;
 	int remaining;
+	int body_limit;
 	int status;
 	int done;
 	int gzip;
 };
 
-int ce_http_wire_start(struct ce_http_wire *wire);
+int ce_http_wire_start(struct ce_http_wire *wire, int body_limit);
 enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data, int length);
 enum ce_http_error ce_http_wire_end(struct ce_http_wire *wire);
 enum ce_http_error ce_http_wire_decode(struct ce_http_wire *wire);

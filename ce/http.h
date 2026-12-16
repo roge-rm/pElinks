@@ -4,6 +4,7 @@
 #include "net.h"
 
 #define CE_HTTP_AGAIN (-2)
+#define CE_HTTP_MAX_IMAGE (256 * 1024)
 
 struct ce_http_request;
 struct ce_cookie_jar;
@@ -56,6 +57,8 @@ struct ce_http_response {
 struct ce_http_request *ce_http_start(char *url, const struct ce_http_tls *tls,
 				      unsigned long now, const char *origin, const char *body,
 				      struct ce_cookie_jar **cookies);
+struct ce_http_request *ce_http_start_image(char *url, const struct ce_http_tls *tls,
+					    unsigned long now);
 enum ce_http_stage ce_http_step(struct ce_http_request *request, unsigned long now);
 unsigned long ce_http_received(const struct ce_http_request *request);
 enum ce_http_error ce_http_error(const struct ce_http_request *request, int *native_error);

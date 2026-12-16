@@ -9,7 +9,7 @@
 #include "http_gzip.h"
 #endif
 
-static int read_size(const char *text, int base, int *length)
+static int read_size(const char *text, int base, int limit, int *length)
 {
 	const char *start = text;
 	int size = 0;
@@ -26,7 +26,7 @@ static int read_size(const char *text, int base, int *length)
 			break;
 		if (digit >= base)
 			break;
-		if (size > (CE_HTTP_MAX_BODY - digit) / base)
+		if (size > (limit - digit) / base)
 			return -1;
 		size = size * base + digit;
 		++text;
@@ -108,7 +108,7 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 		else
 			wire->framing = CE_HTTP_CHUNK_LINE;
 	} else if (!error && length) {
-		int parsed = read_size(length, 10, &wire->remaining);
+		int parsed = read_size(length, 10, wire->body_limit, &wire->remaining);
 
 		if (parsed <= 0)
 			error = parsed < 0 ? CE_HTTP_TOO_LARGE : CE_HTTP_BAD_RESPONSE;
@@ -143,10 +143,10 @@ static enum ce_http_error read_chunk_line(struct ce_http_wire *wire, char byte)
 		if (!wire->line_length)
 			wire->done = 1;
 	} else {
-		parsed = read_size(wire->line, 16, &wire->remaining);
+		parsed = read_size(wire->line, 16, wire->body_limit, &wire->remaining);
 		if (!parsed)
 			return CE_HTTP_BAD_RESPONSE;
-		if (parsed < 0 || wire->remaining > CE_HTTP_MAX_BODY - wire->body.length)
+		if (parsed < 0 || wire->remaining > wire->body_limit - wire->body.length)
 			return CE_HTTP_TOO_LARGE;
 		wire->framing = wire->remaining ? CE_HTTP_CHUNK_BODY : CE_HTTP_TRAILER;
 	}
@@ -154,8 +154,9 @@ static enum ce_http_error read_chunk_line(struct ce_http_wire *wire, char byte)
 	return CE_HTTP_OK;
 }
 
-int ce_http_wire_start(struct ce_http_wire *wire)
+int ce_http_wire_start(struct ce_http_wire *wire, int body_limit)
 {
+	wire->body_limit = body_limit;
 	wire->framing = CE_HTTP_HEADER;
 	wire->header_length = 0;
 	wire->line_length = 0;
@@ -203,7 +204,7 @@ enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data
 		case CE_HTTP_CLOSE_BODY:
 			count = wire->framing == CE_HTTP_CLOSE_BODY || length < wire->remaining
 				? length : wire->remaining;
-			if (count > CE_HTTP_MAX_BODY - wire->body.length)
+			if (count > wire->body_limit - wire->body.length)
 				return CE_HTTP_TOO_LARGE;
 			if (!add_bytes_to_string(&wire->body, data, count))
 				return CE_HTTP_NO_MEMORY;
@@ -238,7 +239,7 @@ enum ce_http_error ce_http_wire_decode(struct ce_http_wire *wire)
 		char *decoded;
 		int length;
 		enum ce_http_error error = ce_http_gunzip(wire->body.source, wire->body.length,
-							 &decoded, &length);
+							 wire->body_limit, &decoded, &length);
 
 		if (error)
 			return error;

@@ -23,6 +23,8 @@
 
 #include "document.h"
 #include "http.h"
+#include "image_bitmap.h"
+#include "image_decode.h"
 #include "net_ras.h"
 #include "tls.h"
 
@@ -48,8 +50,12 @@
 #define COMMAND_FIND 111
 #define COMMAND_SAVE 112
 #define COMMAND_RECONNECT 113
+#define COMMAND_IMAGES 114
+#define CONTROL_FORM_EDIT 115
 #define COMMAND_PROFILE 200
 #define TOOLBAR_BUTTONS_WIDTH 228
+#define FINISH_FORM_EDIT (WM_APP + 1)
+#define FORM_TEXT_LIMIT 341
 
 enum navigation {
 	NAV_RELAYOUT = -2,
@@ -57,6 +63,11 @@ enum navigation {
 };
 
 static struct ce_page *page;
+static int show_images;
+static int page_images_enabled;
+static int next_image;
+static HBITMAP image_bitmaps[CE_PAGE_IMAGE_LIMIT];
+static struct ce_http_request *image_request;
 static struct ce_location current;
 static struct ce_history history;
 static struct ce_library *library;
@@ -78,6 +89,9 @@ static HWND go_button;
 static HWND connect_button;
 static HWND file_button;
 static HWND browse_button;
+static HWND form_entry;
+static int form_entry_link;
+static int form_entry_busy;
 static struct ce_http_request *pending_request;
 static struct ce_http_request *displayed_request;
 static int pending_navigation;
@@ -183,7 +197,7 @@ static int file_url(const WCHAR *path, char url[URL_CAPACITY])
 	return 1;
 }
 
-static char *read_page(const WCHAR *path, DWORD *length)
+static char *read_file(const WCHAR *path, DWORD *length, DWORD limit)
 {
 	HANDLE file = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL,
 				 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -193,7 +207,7 @@ static char *read_page(const WCHAR *path, DWORD *length)
 	if (file == INVALID_HANDLE_VALUE)
 		return NULL;
 	*length = GetFileSize(file, NULL);
-	if (*length <= PAGE_LIMIT) {
+	if (*length <= limit) {
 		source = malloc(*length + 1);
 		if (source) {
 			if (!ReadFile(file, source, *length, &read, NULL) || read != *length) {
@@ -261,6 +275,50 @@ static void invalidate_link(HWND window, int link)
 		invalidate_cells(window, bounds.x, bounds.y, bounds.width, bounds.height);
 }
 
+static int finish_form_edit(HWND window, int save)
+{
+	HWND entry = form_entry;
+	const struct el_form_control *field;
+
+	if (!entry)
+		return 1;
+	if (form_entry_busy)
+		return 0;
+	field = ce_page_form_control(page, form_entry_link);
+	if (save && field && SendMessage(entry, EM_GETMODIFY, 0, 0)) {
+		WCHAR text[FORM_TEXT_LIMIT * 2 + 1];
+		char value[FORM_TEXT_LIMIT * 3 + 1];
+
+		text[0] = 0;
+		GetWindowText(entry, text, sizeof_array(text));
+		if (field->type == FC_TEXTAREA) {
+			WCHAR *read = text, *write = text;
+
+			while (*read) {
+				if (*read == L'\r' && read[1] == L'\n')
+					++read;
+				*write++ = *read++;
+			}
+			*write = 0;
+		}
+		if (!ce_wide_to_utf8(text, value, sizeof(value)) ||
+		    !ce_page_form_set_text(page, field, value)) {
+			form_entry_busy = 1;
+			MessageBox(window, L"Could not change the form field.", L"peLinks",
+				   MB_OK | MB_ICONEXCLAMATION);
+			SetFocus(entry);
+			form_entry_busy = 0;
+			return 0;
+		}
+	}
+	form_entry = NULL;
+	if (GetFocus() == entry)
+		SetFocus(window);
+	DestroyWindow(entry);
+	invalidate_link(window, form_entry_link);
+	return 1;
+}
+
 static void scroll_page(HWND window, int old_top)
 {
 	RECT rectangle;
@@ -290,6 +348,86 @@ static void show_address(const char *url)
 		SetWindowText(address_entry, L"");
 }
 
+static void stop_image_request(void)
+{
+	ce_http_close(image_request);
+	image_request = NULL;
+}
+
+static void clear_images(void)
+{
+	int index;
+
+	stop_image_request();
+	for (index = 0; index < CE_PAGE_IMAGE_LIMIT; ++index) {
+		if (image_bitmaps[index])
+			DeleteObject(image_bitmaps[index]);
+		image_bitmaps[index] = NULL;
+	}
+	next_image = 0;
+}
+
+static int images_pending(void)
+{
+	return show_images && page_images_enabled && next_image < ce_page_image_count(page);
+}
+
+static void display_image(HWND window, const struct ce_inline_image *image,
+			  const char *source, unsigned int length)
+{
+	int width = image->columns * cell_width;
+	int height = image->rows * cell_height;
+	unsigned char *grey = ce_image_decode(source, length, width, height);
+
+	if (!grey)
+		return;
+	image_bitmaps[next_image] = ce_image_bitmap(grey, width, height);
+	free(grey);
+	if (image_bitmaps[next_image])
+		invalidate_cells(window, image->column, image->row, image->columns, image->rows);
+}
+
+static void step_images(HWND window, unsigned long now)
+{
+	const struct ce_inline_image *image = ce_page_image(page, next_image);
+	int local_page = !c_strncasecmp(current.url, "file:", 5);
+	int secure_page = !c_strncasecmp(current.url, "https:", 6);
+
+	if (image_request) {
+		enum ce_http_stage stage = ce_http_step(image_request, now);
+
+		if (stage == CE_HTTP_COMPLETE) {
+			const struct ce_http_response *response = ce_http_response(image_request);
+
+			if (response->status == 200 && response->length > 0)
+				display_image(window, image, response->body, response->length);
+		} else if (stage != CE_HTTP_FAILED) {
+			return;
+		}
+		stop_image_request();
+	} else if (local_page && !c_strncasecmp(image->url, "file:", 5)) {
+		WCHAR path[MAX_PATH];
+		DWORD length;
+
+		if (file_path(image->url, path) && path[1] != L'\\') {
+			char *data = read_file(path, &length, CE_HTTP_MAX_IMAGE);
+
+			if (data) {
+				display_image(window, image, data, length);
+				free(data);
+			}
+		}
+	} else if (!local_page && (!c_strncasecmp(image->url, "https://", 8) ||
+			    (!secure_page && !c_strncasecmp(image->url, "http://", 7)))) {
+		image_request = ce_http_start_image(image->url, &ce_http_tls_backend, now);
+		if (image_request)
+			return;
+	}
+	++next_image;
+}
+
+static BOOL start_activity_timer(HWND window);
+
 static void note_heap(void)
 {
 	struct ce_heap_stats stats;
@@ -308,6 +446,8 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	char stable_url[URL_CAPACITY];
 	enum ce_render_failure failure;
 
+	if (!finish_form_edit(window, 1))
+		return 0;
 	if (strlen(url) >= sizeof(stable_url)) {
 		show_message(window, L"The address is too long.");
 		return 0;
@@ -319,7 +459,7 @@ static int display_page(HWND window, const char *url, char *header, char *source
 		return 0;
 	}
 	SetWindowText(window, L"Rendering page");
-	replacement = ce_render_page(stable_url, header, source, length, columns);
+	replacement = ce_render_page(stable_url, header, source, length, columns, rows, show_images);
 	failure = ce_heap_end_render();
 	if (!replacement || failure != CE_RENDER_OK) {
 		const WCHAR *message;
@@ -340,8 +480,10 @@ static int display_page(HWND window, const char *url, char *header, char *source
 
 	if (page && navigation != NAV_RELAYOUT)
 		ce_history_update(&history, &current);
+	clear_images();
 	ce_close_page(page);
 	page = replacement;
+	page_images_enabled = show_images;
 	strcpy(current.url, stable_url);
 	{
 		const char *title = ce_page_title(page);
@@ -366,6 +508,8 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	show_address(current.url);
 	set_title(window);
 	refresh_page(window);
+	if (images_pending())
+		start_activity_timer(window);
 	return 1;
 }
 
@@ -380,7 +524,7 @@ static int open_local(HWND window, const char *url, int navigation)
 		show_message(window, L"Enter a web address or open a local HTML file.");
 		return 0;
 	}
-	source = read_page(path, &length);
+	source = read_file(path, &length, PAGE_LIMIT);
 	if (!source) {
 		show_message(window, L"Could not read the HTML file. The size limit is 128 KB.");
 		return 0;
@@ -428,8 +572,13 @@ static BOOL start_activity_timer(HWND window)
 	return SetTimer(window, ACTIVITY_TIMER, 50, NULL) != 0;
 }
 
-static void release_idle_memory(void)
+static void release_idle_memory(HWND window)
 {
+	if (page && ce_page_image_count(page)) {
+		clear_images();
+		next_image = ce_page_image_count(page);
+		refresh_page(window);
+	}
 	ce_http_close(displayed_request);
 	displayed_request = NULL;
 	free(network_profiles);
@@ -453,12 +602,12 @@ static void end_page_action(HWND window)
 		return;
 	if (deferred_relayout) {
 		deferred_relayout = 0;
-		if (page)
+		if (page && !ce_page_has_form_edits(page))
 			open_url(window, current.url, NAV_RELAYOUT);
 	}
 	if (deferred_memory_release) {
 		deferred_memory_release = 0;
-		release_idle_memory();
+		release_idle_memory(window);
 	}
 }
 
@@ -580,8 +729,12 @@ static int same_resource(const char *first, const char *second)
 
 static void open_url_body(HWND window, const char *url, int navigation, const char *body)
 {
-	if (navigation != NAV_RELAYOUT)
+	if (!finish_form_edit(window, 1))
+		return;
+	if (navigation != NAV_RELAYOUT) {
+		stop_image_request();
 		cancel_request(window);
+	}
 	if (!body && displayed_request && same_resource(current.url, url) &&
 	    (navigation == NAV_RELAYOUT || strcmp(current.url, url))) {
 		const struct ce_http_response *response = ce_http_response(displayed_request);
@@ -857,6 +1010,9 @@ static void disconnect_profile(HWND window)
 {
 	DWORD error;
 
+	stop_image_request();
+	next_image = ce_page_image_count(page);
+
 	ce_ras_check(&dial_link, &error);
 	if (ce_ras_disconnect(&dial_link)) {
 		show_message(window, L"Could not disconnect.");
@@ -877,6 +1033,10 @@ static void activity_tick(HWND window)
 
 	last_activity_tick = now;
 	last_activity_time = wall;
+	if (wake_gap && image_request) {
+		stop_image_request();
+		++next_image;
+	}
 	if (wake_gap && pending_request) {
 		cancel_request(window);
 		show_message(window, L"The connection stopped while peLinks was inactive.");
@@ -906,7 +1066,9 @@ static void activity_tick(HWND window)
 	}
 	if (pending_request)
 		step_request(window, now);
-	if (!pending_request && !dial_waiting && !dial_link.hanging_up)
+	else if (!dial_waiting && !dial_link.hanging_up && images_pending())
+		step_images(window, now);
+	if (!pending_request && !dial_waiting && !dial_link.hanging_up && !images_pending())
 		KillTimer(window, ACTIVITY_TIMER);
 }
 
@@ -936,36 +1098,112 @@ static void move_focus(HWND window, int step)
 	}
 }
 
+static int text_field(const struct el_form_control *control)
+{
+	return control && control->mode == FORM_MODE_NORMAL &&
+		(control->type == FC_TEXT || control->type == FC_PASSWORD ||
+		 control->type == FC_TEXTAREA);
+}
+
+static int edit_text_field(HWND window, const struct el_form_control *control,
+			   const POINT *pointer)
+{
+	WCHAR text[FORM_TEXT_LIMIT * 2 + 1];
+	char *original;
+	struct el_box bounds;
+	RECT area;
+	DWORD style = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL;
+	int left, top, right, bottom;
+	int limit = FORM_TEXT_LIMIT;
+	int end;
+
+	if (!ce_page_link_bounds(page, current.active, &bounds))
+		return 0;
+	if (!pointer) {
+		int old_top = current.top;
+
+		current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - rows));
+		scroll_page(window, old_top);
+	}
+	page_rectangle(window, &area);
+	left = int_max(0, bounds.x * cell_width);
+	top = int_max(area.top, NAV_HEIGHT + (bounds.y - current.top) * cell_height);
+	right = int_min(area.right, (bounds.x + bounds.width) * cell_width);
+	bottom = int_min(area.bottom, NAV_HEIGHT + (bounds.y + bounds.height - current.top) *
+			 cell_height);
+	if (left >= right || top >= bottom)
+		return 0;
+
+	original = ce_page_form_text(page, control);
+	if (!original || !ce_utf8_to_wide(original, text, sizeof_array(text))) {
+		free(original);
+		show_message(window, L"The form field is too long.");
+		return 0;
+	}
+	free(original);
+	for (end = 0; text[end]; ++end)
+		;
+	if (control->maxlength > 0)
+		limit = int_min(limit, control->maxlength);
+	if (control->type == FC_PASSWORD) {
+		style |= ES_PASSWORD;
+	} else if (control->type == FC_TEXTAREA) {
+		int read, write;
+
+		style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
+		if (control->wrap != FORM_WRAP_NONE)
+			style &= ~ES_AUTOHSCROLL;
+		/* The CE edit control uses CRLF for new lines. */
+		for (read = 0, write = 0; text[read]; ++read, ++write) {
+			if (text[read] == L'\n' && (!read || text[read - 1] != L'\r'))
+				++write;
+		}
+		if (write >= sizeof_array(text)) {
+			show_message(window, L"The form field is too long.");
+			return 0;
+		}
+		limit = int_min(FORM_TEXT_LIMIT * 2, limit + write - read);
+		end = write;
+		text[write] = 0;
+		while (read > 0) {
+			text[--write] = text[--read];
+			if (text[write] == L'\n' && (!read || text[read - 1] != L'\r'))
+				text[--write] = L'\r';
+		}
+	}
+	if (pending_request) {
+		cancel_request(window);
+		show_address(current.url);
+	}
+	form_entry = CreateWindow(L"EDIT", L"", style, left, top, right - left, bottom - top,
+				  window, (HMENU)CONTROL_FORM_EDIT, browser_instance, NULL);
+	if (!form_entry) {
+		show_message(window, L"Could not open the form field.");
+		return 0;
+	}
+	form_entry_link = current.active;
+	SendMessage(form_entry, WM_SETFONT, (WPARAM)font, FALSE);
+	if (!SetWindowText(form_entry, text)) {
+		finish_form_edit(window, 0);
+		show_message(window, L"Could not open the form field.");
+		return 0;
+	}
+	SendMessage(form_entry, EM_LIMITTEXT, limit, 0);
+	SendMessage(form_entry, EM_SETMODIFY, FALSE, 0);
+	SetFocus(form_entry);
+	if (pointer)
+		SendMessage(form_entry, WM_LBUTTONDOWN, MK_LBUTTON,
+			    MAKELPARAM(pointer->x - left, pointer->y - top));
+	else
+		SendMessage(form_entry, EM_SETSEL, end, end);
+	return 1;
+}
+
 static void edit_form(HWND window, const struct el_form_control *control)
 {
 	struct ce_page *original_page = page;
 
 	switch (control->type) {
-	case FC_TEXT:
-	case FC_TEXTAREA:
-	case FC_PASSWORD: {
-		WCHAR text[342];
-		char value[1024];
-		char *original = ce_page_form_text(page, control);
-		int capacity = sizeof_array(text);
-
-		if (!original || !ce_utf8_to_wide(original, text, capacity)) {
-			free(original);
-			show_message(window, L"The form field is too long.");
-			return;
-		}
-		free(original);
-		if (control->maxlength > 0 && control->maxlength < capacity - 1)
-			capacity = control->maxlength + 1;
-		begin_page_action(window);
-		if (ce_browser_text(window, browser_instance, L"Edit Form Field", text, capacity,
-				     control->type == FC_PASSWORD, control->type == FC_TEXTAREA) &&
-		    (!ce_wide_to_utf8(text, value, sizeof(value)) ||
-		     !ce_page_form_set_text(page, control, value)))
-			show_message(window, L"Could not change the form field.");
-		end_page_action(window);
-		break;
-	}
 	case FC_CHECKBOX:
 	case FC_RADIO:
 		if (!ce_page_form_set_state(page, control, control->type == FC_RADIO ||
@@ -1026,7 +1264,7 @@ static void edit_form(HWND window, const struct el_form_control *control)
 	}
 }
 
-static void follow_link(HWND window)
+static void follow_link(HWND window, const POINT *pointer)
 {
 	const char *url;
 	const struct el_form_control *control;
@@ -1043,8 +1281,32 @@ static void follow_link(HWND window)
 		return;
 	}
 	control = ce_page_form_control(page, current.active);
-	if (control && control->mode == FORM_MODE_NORMAL)
+	if (text_field(control))
+		edit_text_field(window, control, pointer);
+	else if (control && control->mode == FORM_MODE_NORMAL)
 		edit_form(window, control);
+}
+
+static void toggle_images(HWND window)
+{
+	if (pending_request)
+		return;
+	show_images = !show_images;
+	if (!show_images)
+		stop_image_request();
+	if (!page)
+		return;
+	if (show_images == page_images_enabled) {
+		if (images_pending())
+			start_activity_timer(window);
+		return;
+	}
+	if (ce_page_has_form_edits(page) ||
+	    (!displayed_request && c_strncasecmp(current.url, "file:", 5))) {
+		show_message(window, L"The image setting applies to the next page.");
+		return;
+	}
+	open_url(window, current.url, NAV_RELAYOUT);
 }
 
 static void browse_menu(HWND window)
@@ -1064,6 +1326,8 @@ static void browse_menu(HWND window)
 	AppendMenu(menu, page ? MF_STRING : MF_GRAYED, COMMAND_ADD_BOOKMARK, L"Add Bookmark...");
 	AppendMenu(menu, page ? MF_STRING : MF_GRAYED, COMMAND_FIND, L"Find...");
 	AppendMenu(menu, displayed_request ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
+	AppendMenu(menu, (pending_request ? MF_GRAYED : MF_STRING) |
+		   (show_images ? MF_CHECKED : MF_UNCHECKED), COMMAND_IMAGES, L"Show Images");
 	GetClientRect(window, &client);
 	point.x = int_max(0, client.right - TOOLBAR_BUTTONS_WIDTH);
 	point.y = NAV_HEIGHT;
@@ -1096,6 +1360,45 @@ static WCHAR cell_glyph(const struct screen_char *cell)
 	if (cell->data == UCS_NO_CHAR)
 		return ' ';
 	return cell->data <= 0xffff ? (WCHAR)cell->data : 0xfffd;
+}
+
+static void paint_images(HDC dc, const RECT *dirty)
+{
+	HDC memory = NULL;
+	int index;
+
+	if (!page_images_enabled || !page)
+		return;
+	for (index = 0; index < ce_page_image_count(page); ++index) {
+		const struct ce_inline_image *image;
+		int x, y, left, top, right, bottom;
+		HGDIOBJ original;
+
+		if (!image_bitmaps[index])
+			continue;
+		image = ce_page_image(page, index);
+		x = image->column * cell_width;
+		y = NAV_HEIGHT + (image->row - current.top) * cell_height;
+		left = int_max(dirty->left, x);
+		top = int_max(int_max(dirty->top, NAV_HEIGHT), y);
+		right = int_min(dirty->right, x + image->columns * cell_width);
+		bottom = int_min(int_min(dirty->bottom, NAV_HEIGHT + rows * cell_height),
+				 y + image->rows * cell_height);
+		if (left >= right || top >= bottom)
+			continue;
+		if (!memory)
+			memory = CreateCompatibleDC(dc);
+		if (!memory)
+			break;
+		original = SelectObject(memory, image_bitmaps[index]);
+		if (original) {
+			BitBlt(dc, left, top, right - left, bottom - top,
+			       memory, left - x, top - y, SRCCOPY);
+			SelectObject(memory, original);
+		}
+	}
+	if (memory)
+		DeleteDC(memory);
 }
 
 static void paint_page(HWND window)
@@ -1158,6 +1461,7 @@ static void paint_page(HWND window)
 	if (blank.top < blank.bottom)
 		FillRect(dc, &blank, background);
 
+	paint_images(dc, &dirty);
 	if (old_font)
 		SelectObject(dc, old_font);
 	EndPaint(window, &paint);
@@ -1203,6 +1507,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		int width = LOWORD(lparam);
 		int buttons = int_max(0, width - TOOLBAR_BUTTONS_WIDTH);
 		int new_width = int_max(10, width / cell_width);
+		int saved = finish_form_edit(window, 1);
 
 		MoveWindow(address_entry, 1, 1, int_max(1, buttons - 2), NAV_HEIGHT - 2, TRUE);
 		MoveWindow(go_button, buttons, 1, 38, NAV_HEIGHT - 2, TRUE);
@@ -1214,7 +1519,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			columns = new_width;
 			if (page && page_modal_depth)
 				deferred_relayout = 1;
-			else if (page)
+			else if (page && saved && !ce_page_has_form_edits(page))
 				open_url(window, current.url, NAV_RELAYOUT);
 		}
 		refresh_page(window);
@@ -1223,6 +1528,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_COMMAND: {
 		unsigned int command = LOWORD(wparam);
 
+		if (command == CONTROL_FORM_EDIT) {
+			if (form_entry && !form_entry_busy && HIWORD(wparam) == EN_KILLFOCUS)
+				PostMessage(window, FINISH_FORM_EDIT, 0, lparam);
+			return 0;
+		}
+		if (command < COMMAND_GO)
+			break;
+		if (!finish_form_edit(window, 1))
+			return 0;
 		switch (command) {
 		case COMMAND_GO: open_address(window); return 0;
 		case COMMAND_FILE: choose_file(window); return 0;
@@ -1242,6 +1556,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		case COMMAND_BOOKMARKS: show_bookmarks(window); return 0;
 		case COMMAND_ADD_BOOKMARK: add_bookmark(window); return 0;
 		case COMMAND_FIND: find_text(window, 0); return 0;
+		case COMMAND_IMAGES: toggle_images(window); return 0;
 		case COMMAND_SAVE: save_current(window); return 0;
 		}
 		if (command >= COMMAND_PROFILE && command - COMMAND_PROFILE < network_profile_count) {
@@ -1250,6 +1565,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		}
 		break;
 	}
+	case FINISH_FORM_EDIT:
+		if (form_entry && (HWND)lparam == form_entry && GetFocus() != form_entry)
+			finish_form_edit(window, 1);
+		return 0;
 	case WM_TIMER:
 		if (wparam == ACTIVITY_TIMER) {
 			if (!page_modal_depth)
@@ -1268,7 +1587,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		if (page_modal_depth)
 			deferred_memory_release = 1;
 		else
-			release_idle_memory();
+			release_idle_memory(window);
 		return 0;
 	case WM_CHAR:
 		if (wparam == '/' || wparam == ('F' & 0x1f)) {
@@ -1302,6 +1621,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			SendMessage(address_entry, EM_SETSEL, 0, -1);
 			return 0;
 		}
+		if (wparam == VK_ESCAPE && !pending_request && !dial_waiting && images_pending()) {
+			stop_image_request();
+			next_image = ce_page_image_count(page);
+			return 0;
+		}
 		if (wparam == VK_ESCAPE && (pending_request || dial_waiting)) {
 			cancel_request(window);
 			show_address(current.url);
@@ -1314,11 +1638,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		if (!page)
 			break;
 		switch (wparam) {
-		case VK_TAB:
+		case VK_TAB: {
+			const struct el_form_control *control;
+
 			move_focus(window, GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
+			control = ce_page_form_control(page, current.active);
+			if (text_field(control))
+				edit_text_field(window, control, NULL);
 			return 0;
+		}
 		case VK_RETURN:
-			follow_link(window);
+			follow_link(window, NULL);
 			return 0;
 		case VK_RIGHT:
 			visit_history(window, history.selected + 1);
@@ -1340,8 +1670,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		return 0;
 	}
 	case WM_LBUTTONDOWN:
+		if (!finish_form_edit(window, 1))
+			return 0;
 		SetFocus(window);
 		if (page && HIWORD(lparam) >= NAV_HEIGHT) {
+			POINT pointer;
 			int link = ce_page_link_at(page, LOWORD(lparam) / cell_width,
 						   current.top + (HIWORD(lparam) - NAV_HEIGHT) / cell_height);
 			int old_active = current.active;
@@ -1351,12 +1684,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 				invalidate_link(window, old_active);
 				invalidate_link(window, link);
 			}
-			follow_link(window);
+			pointer.x = LOWORD(lparam);
+			pointer.y = HIWORD(lparam);
+			follow_link(window, &pointer);
 		}
 		return 0;
 	case WM_CLOSE: {
 		DWORD error;
 
+		finish_form_edit(window, 0);
 		ce_ras_check(&dial_link, &error);
 		if (dial_link.owned && (dial_waiting ||
 		    (!dial_link.hanging_up && MessageBox(window, L"Disconnect from Remote Networking?",
@@ -1371,6 +1707,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		ce_cookie_free(cookies);
 		ce_http_close(pending_request);
 		ce_http_close(displayed_request);
+		clear_images();
 		ce_tls_shutdown();
 		ce_close_page(page);
 		PostQuitMessage(0);
@@ -1452,6 +1789,30 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 			message.hwnd == file_button || message.hwnd == connect_button ||
 			message.hwnd == browse_button;
 
+		if (form_entry && message.hwnd == form_entry && message.message == WM_KEYDOWN) {
+			const struct el_form_control *control = ce_page_form_control(page, form_entry_link);
+			WPARAM key = message.wParam;
+
+			if (key == VK_ESCAPE) {
+				finish_form_edit(window, 0);
+				continue;
+			}
+			if (key == VK_RETURN && control && control->type != FC_TEXTAREA) {
+				finish_form_edit(window, 1);
+				continue;
+			}
+			if (key == VK_TAB || key == VK_F2 || key == VK_F3 ||
+			    (GetKeyState(VK_CONTROL) < 0 &&
+			     (key == 'F' || key == 'L' || key == 'O'))) {
+				if (finish_form_edit(window, 1)) {
+					if (key == 'F')
+						find_text(window, 0);
+					else
+						SendMessage(window, WM_KEYDOWN, key, message.lParam);
+				}
+				continue;
+			}
+		}
 		if (child && message.message == WM_CHAR && message.wParam == ('F' & 0x1f)) {
 			SendMessage(window, WM_CHAR, message.wParam, message.lParam);
 			continue;

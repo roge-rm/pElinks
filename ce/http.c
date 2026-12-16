@@ -29,6 +29,7 @@ struct ce_http_request {
 	ce_socket socket;
 	unsigned long activity;
 	int redirects;
+	int body_limit;
 	const struct ce_http_tls *tls;
 	void *tls_context;
 	struct string request;
@@ -94,14 +95,20 @@ static int make_request_line(struct ce_http_request *request)
 	if (uri->portlen && (!add_char_to_string(line, ':') ||
 			     !add_bytes_to_string(line, uri->port, uri->portlen)))
 		return 0;
-	if (!add_to_string(line, "\r\nUser-Agent: peLinks\r\n"
-			   "Accept: text/html, text/plain, */*\r\n"
+	if (!add_to_string(line, "\r\nUser-Agent: peLinks\r\nConnection: close\r\n"))
+		return 0;
+	if (request->body_limit == CE_HTTP_MAX_IMAGE) {
+		if (!add_to_string(line, "Accept: image/png, image/jpeg, image/gif\r\n"
+					   "Accept-Encoding: identity\r\n"))
+			return 0;
+	} else if (!add_to_string(line, "Accept: text/html, text/plain, */*\r\n"
 #ifdef CONFIG_CE_GZIP
-			   "Accept-Encoding: gzip\r\nConnection: close\r\n"))
+				  "Accept-Encoding: gzip\r\n")) {
 #else
-			   "Accept-Encoding: identity\r\nConnection: close\r\n"))
+				  "Accept-Encoding: identity\r\n")) {
 #endif
 		return 0;
+	}
 	if (request->cookies &&
 	    !ce_cookie_add_header(*request->cookies, uri, line, request->same_origin,
 				  request->post_body != NULL))
@@ -189,7 +196,7 @@ static void start_url(struct ce_http_request *request, char *url, unsigned long 
 	request->next_address = 0;
 	request->activity = now;
 	request->native_error = 0;
-	if (!request->host || !make_request_line(request) || !ce_http_wire_start(&request->wire)) {
+	if (!request->host || !make_request_line(request) || !ce_http_wire_start(&request->wire, request->body_limit)) {
 		fail(request, CE_HTTP_NO_MEMORY);
 		return;
 	}
@@ -201,9 +208,9 @@ static void start_url(struct ce_http_request *request, char *url, unsigned long 
 	request->stage = CE_HTTP_DNS;
 }
 
-struct ce_http_request *ce_http_start(char *url, const struct ce_http_tls *tls,
-				      unsigned long now, const char *origin, const char *body,
-				      struct ce_cookie_jar **cookies)
+static struct ce_http_request *start_request(char *url, const struct ce_http_tls *tls,
+					     unsigned long now, const char *origin, const char *body,
+					     struct ce_cookie_jar **cookies, int body_limit)
 {
 	struct ce_http_request *request = mem_calloc(1, sizeof(*request));
 	struct uri *source = NULL;
@@ -213,6 +220,7 @@ struct ce_http_request *ce_http_start(char *url, const struct ce_http_tls *tls,
 	request->socket = CE_SOCKET_INVALID;
 	request->tls = tls;
 	request->cookies = cookies;
+	request->body_limit = body_limit;
 	request->same_origin = 1;
 	if (body) {
 		request->post_body = stracpy(body);
@@ -227,6 +235,19 @@ struct ce_http_request *ce_http_start(char *url, const struct ce_http_tls *tls,
 	if (source)
 		done_uri(source);
 	return request;
+}
+
+struct ce_http_request *ce_http_start(char *url, const struct ce_http_tls *tls,
+				      unsigned long now, const char *origin, const char *body,
+				      struct ce_cookie_jar **cookies)
+{
+	return start_request(url, tls, now, origin, body, cookies, CE_HTTP_MAX_BODY);
+}
+
+struct ce_http_request *ce_http_start_image(char *url, const struct ce_http_tls *tls,
+					    unsigned long now)
+{
+	return start_request(url, tls, now, NULL, NULL, NULL, CE_HTTP_MAX_IMAGE);
 }
 
 static void connected(struct ce_http_request *request, unsigned long now)

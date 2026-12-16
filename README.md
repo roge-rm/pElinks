@@ -18,9 +18,10 @@ Download the portable ZIP from [GitHub Releases](https://github.com/roge-rm/peLi
 - Choose **Open** to open a local HTML file.
 - Press Ctrl+L to enter a web address. Press Enter to load it.
 - Choose **Connect** to dial a saved Remote Networking profile.
-- Use Tab to select links and Enter to follow them.
+- Use Tab to select links and Enter to follow them. Click or Tab into a
+  text field to edit it, then press Tab to save or Escape to cancel.
 - Use Up and Down to scroll. Left and Right go Back and Forward.
-- Choose **Browse** for history, bookmarks, Find and **Save Page**.
+- Choose **Browse** for history, bookmarks, Find, **Save Page** and **Show Images**.
 - Press Escape to stop loading.
 
 HTTPS uses TLS 1.2 and 1.3 on the 360LX. Set the device clock before
@@ -28,7 +29,9 @@ browsing over HTTPS. The [CompactFlash and connection guide](ce/INSTALL.md)
 covers copying the browser to the card and setting up HTTPS and infrared PPP.
 
 peLinks is a text browser for local HTML and sites that serve HTML
-directly. The CE build leaves out JavaScript and inline images.
+directly. The CE build leaves out JavaScript. Turn on **Show Images**
+to display JPEG, PNG and the first frame of GIFs in greyscale. Images
+are off when you start peLinks.
 
 ## Build
 

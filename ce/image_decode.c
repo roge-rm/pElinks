@@ -1,0 +1,139 @@
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "image_decode.h"
+
+#define IMAGE_BYTE_LIMIT (256U * 1024)
+#define IMAGE_DIMENSION_LIMIT 1024
+#define IMAGE_PIXEL_LIMIT (256U * 1024)
+#define DECODE_ALLOCATION_LIMIT (1536U * 1024)
+
+union decode_allocation {
+	double alignment;
+	size_t size;
+};
+
+/* The browser decodes one image at a time on the window thread. */
+static size_t decode_bytes;
+
+static void decode_free(void *memory)
+{
+	union decode_allocation *block;
+
+	if (!memory)
+		return;
+	block = (union decode_allocation *)memory - 1;
+	decode_bytes -= block->size;
+	free(block);
+}
+
+static void *decode_resize(void *memory, size_t size)
+{
+	union decode_allocation *block = NULL;
+	size_t old_size = 0;
+
+	if (!size) {
+		decode_free(memory);
+		return NULL;
+	}
+	if (memory) {
+		block = (union decode_allocation *)memory - 1;
+		old_size = block->size;
+	}
+	if (size > DECODE_ALLOCATION_LIMIT - sizeof(*block))
+		return NULL;
+	size += sizeof(*block);
+	if (size > DECODE_ALLOCATION_LIMIT - (decode_bytes - old_size))
+		return NULL;
+	block = realloc(block, size);
+	if (!block)
+		return NULL;
+	block->size = size;
+	decode_bytes = decode_bytes - old_size + size;
+	return block + 1;
+}
+
+#define STBI_MALLOC(size) decode_resize(NULL, size)
+#define STBI_REALLOC(memory, size) decode_resize(memory, size)
+#define STBI_FREE(memory) decode_free(memory)
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_ONLY_GIF
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_SIMD
+#define STBI_NO_THREAD_LOCALS
+#define STBI_NO_FAILURE_STRINGS
+#define STBI_MAX_DIMENSIONS IMAGE_DIMENSION_LIMIT
+#define STBI_ASSERT(condition) ((void)0)
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "terminal/stb_image.h"
+
+static int image_size_ok(int width, int height)
+{
+	return width > 0 && height > 0 &&
+		width <= IMAGE_DIMENSION_LIMIT && height <= IMAGE_DIMENSION_LIMIT &&
+		(unsigned int)width * height <= IMAGE_PIXEL_LIMIT;
+}
+
+static void scale_image(unsigned char *output, int width, int height,
+			const unsigned char *source, int src_width, int src_height)
+{
+	int scaled_width = width;
+	int scaled_height = height;
+	int x, y, x_step, y_step, source_y;
+
+	if (src_width * height > src_height * width)
+		scaled_height = src_height * width / src_width;
+	else
+		scaled_width = src_width * height / src_height;
+	if (!scaled_width)
+		scaled_width = 1;
+	if (!scaled_height)
+		scaled_height = 1;
+
+	memset(output, 255, (size_t)width * height);
+	output += (height - scaled_height) / 2 * width + (width - scaled_width) / 2;
+	x_step = (src_width << 16) / scaled_width;
+	y_step = (src_height << 16) / scaled_height;
+	source_y = y_step / 2;
+	for (y = 0; y < scaled_height; ++y) {
+		const unsigned char *source_row = source + 2 * (source_y >> 16) * src_width;
+		unsigned char *row = output + (size_t)y * width;
+		int source_x = x_step / 2;
+
+		for (x = 0; x < scaled_width; ++x) {
+			const unsigned char *pixel = source_row + 2 * (source_x >> 16);
+			unsigned int alpha = pixel[1];
+
+			row[x] = (unsigned char)((pixel[0] * alpha + 255 * (255 - alpha) + 127) / 255);
+			source_x += x_step;
+		}
+		source_y += y_step;
+	}
+}
+
+unsigned char *ce_image_decode(const char *data, unsigned int length, int width, int height)
+{
+	const unsigned char *input = (const unsigned char *)data;
+	unsigned char *source, *output;
+	int src_width, src_height, components;
+
+	if (!data || !length || length > IMAGE_BYTE_LIMIT || !image_size_ok(width, height) ||
+	    !stbi_info_from_memory(input, length, &src_width, &src_height, &components) ||
+	    !image_size_ok(src_width, src_height))
+		return NULL;
+	source = stbi_load_from_memory(input, length, &src_width, &src_height, &components, 2);
+	if (!source)
+		return NULL;
+	output = image_size_ok(src_width, src_height) ? malloc((size_t)width * height) : NULL;
+	if (output)
+		scale_image(output, width, height, source, src_width, src_height);
+	stbi_image_free(source);
+	return output;
+}

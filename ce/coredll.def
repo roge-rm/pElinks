@@ -2,9 +2,12 @@ LIBRARY COREDLL
 EXPORTS
     AppendMenuW @21 NONAME
     BeginPaint @28 NONAME
+    BitBlt @31 NONAME
     CharLowerBuffW @64 NONAME
     ClientToScreen @77 NONAME
     CloseHandle @82 NONAME
+    CreateCompatibleDC @100 NONAME
+    CreateDIBSection @104 NONAME
     CreateDirectoryW @107 NONAME
     CreateFileW @113 NONAME
     CreateFontIndirectW @114 NONAME
@@ -12,10 +15,12 @@ EXPORTS
     CreateThread @127 NONAME
     CreateWindowExW @128 NONAME
     DefWindowProcW @134 NONAME
+    DeleteDC @137 NONAME
     DeleteFileW @139 NONAME
     DeleteObject @141 NONAME
     DestroyIcon @148 NONAME
     DestroyMenu @149 NONAME
+    DestroyWindow @150 NONAME
     DialogBoxIndirectParamW @152 NONAME
     DispatchMessageW @154 NONAME
     EndDialog @169 NONAME
@@ -29,6 +34,7 @@ EXPORTS
     GetDlgItem @255 NONAME
     GetFileAttributesW @262 NONAME
     GetFileSize @264 NONAME
+    GetFocus @266 NONAME
     GetKeyState @271 NONAME
     GetLastError @274 NONAME
     GetMessageW @280 NONAME
@@ -61,6 +67,7 @@ EXPORTS
     MoveFileW @517 NONAME
     MoveWindow @518 NONAME
     OutputDebugStringW @533 NONAME
+    PostMessageW @561 NONAME
     PostQuitMessage @562 NONAME
     RasDial @581 NONAME
     RasEnumConnections @582 NONAME

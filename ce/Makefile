@@ -25,9 +25,9 @@ ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/pa
 ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
 NATIVE_OBJECTS = $(addprefix $(OUT)/,pelinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
-	library.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj browser_save.obj)
+	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj browser_save.obj)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
-	ce/browser_cookie.c ce/browser_form.c)
+	ce/browser_cookie.c ce/browser_form.c ce/image_decode.c)
 CONVERTER = $(PMAIL)/tools/c99to89.py
 
 .DEFAULT_GOAL := all

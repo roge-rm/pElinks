@@ -43,7 +43,8 @@ static unsigned long get_le32(const unsigned char *data)
 }
 
 /* Gzip adds a header and an integrity trailer to a raw deflate stream. */
-enum ce_http_error ce_http_gunzip(const char *input, int length, char **output, int *size)
+enum ce_http_error ce_http_gunzip(const char *input, int length, int limit,
+				      char **output, int *size)
 {
 	const unsigned char *start = (const unsigned char *)input;
 	const unsigned char *trailer;
@@ -93,7 +94,7 @@ enum ce_http_error ce_http_gunzip(const char *input, int length, char **output, 
 		return CE_HTTP_BAD_RESPONSE;
 
 	expanded_size = get_le32(trailer + 4);
-	if (expanded_size > CE_HTTP_MAX_BODY)
+	if (expanded_size > (unsigned long)limit)
 		return CE_HTTP_TOO_LARGE;
 	expanded = mem_alloc(expanded_size + 1);
 	if (!expanded)

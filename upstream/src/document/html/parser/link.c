@@ -603,6 +603,53 @@ html_img_do(char *a, char *object_src,
 	if (usemap) pop_html_element(html_context);
 }
 
+#ifdef CONFIG_OS_WINCE
+static void
+html_img_ce(struct html_context *html_context, char *a)
+{
+	enum { MAX_COLUMNS = 40, IMAGE_ROWS = 6 };
+	struct document_options *options = html_context->options;
+	char cells[MAX_COLUMNS * 6];
+	char *src, *url, *marker, *saved_name;
+	int columns, i, saved_search;
+
+	if (!options->add_inline_image || !html_context->part || !html_context->part->document ||
+	    html_context->table_level || html_top->invisible || html_is_preformatted() ||
+	    has_attr(a, "usemap", html_context->doc_cp) ||
+	    has_attr(a, "ismap", html_context->doc_cp))
+		return;
+	columns = int_min(MAX_COLUMNS, get_html_max_width() - par_elformat.blockquote_level);
+	if (columns < 4)
+		return;
+	src = get_url_val(a, "src", html_context->doc_cp);
+	if (!src)
+		return;
+	url = join_urls(html_context->base_href, src);
+	mem_free(src);
+	if (!url)
+		return;
+	marker = options->add_inline_image(options->inline_image_context, url, columns, IMAGE_ROWS);
+	if (!marker) {
+		mem_free(url);
+		return;
+	}
+
+	for (i = 0; i < columns; ++i)
+		memcpy(cells + i * 6, "&nbsp;", 6);
+	ln_break(html_context, 1);
+	saved_name = html_top->name;
+	saved_search = renderer_context.nosearchable;
+	html_top->name = marker;
+	renderer_context.nosearchable = 1;
+	for (i = 0; i < IMAGE_ROWS; ++i) {
+		put_chrs(html_context, cells, columns * 6);
+		ln_break(html_context, 1);
+	}
+	renderer_context.nosearchable = saved_search;
+	html_top->name = saved_name;
+}
+#endif
+
 void
 html_img(struct html_context *html_context, char *a,
          char *html, char *eof, char **end)
@@ -622,6 +669,9 @@ html_img(struct html_context *html_context, char *a,
 	}
 #endif
 	html_img_do(a, NULL, html_context);
+#ifdef CONFIG_OS_WINCE
+	html_img_ce(html_context, a);
+#endif
 }
 
 void

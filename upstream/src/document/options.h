@@ -64,6 +64,10 @@ struct document_options {
 	int document_width;
 	int cell_width;
 	int cell_height;
+#ifdef CONFIG_OS_WINCE
+	void *inline_image_context;
+	char *(*add_inline_image)(void *context, char *url, int columns, int rows);
+#endif
 
 	/** @name The default (fallback) colors.
 	 * @{ */
