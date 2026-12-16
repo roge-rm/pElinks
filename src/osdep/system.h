@@ -6,7 +6,8 @@
      && !defined(CONFIG_OS_OS2) \
      && !defined(CONFIG_OS_RISCOS) \
      && !defined(CONFIG_OS_UNIX) \
-     && !defined(CONFIG_OS_WIN32)
+     && !defined(CONFIG_OS_WIN32) \
+     && !defined(CONFIG_OS_WINCE)
 
 #warning No OS platform defined, maybe config.h was not included
 
@@ -21,6 +22,15 @@
 #include "osdep/riscos/sysinfo.h"
 #include "osdep/unix/sysinfo.h"
 #include "osdep/win32/sysinfo.h"
+
+#ifdef CONFIG_OS_WINCE
+#define SYSTEM_NAME "Windows CE"
+#define SYSTEM_STR "wince"
+#define dir_sep(c) ((c) == '/' || (c) == '\\')
+#define NO_ASYNC_LOOKUP
+#define NO_FG_EXEC
+#define NO_FORK_ON_EXIT
+#endif
 
 #ifndef HAVE_SA_STORAGE
 #define sockaddr_storage sockaddr

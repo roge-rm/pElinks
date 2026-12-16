@@ -237,7 +237,9 @@ parse_uri(struct uri *uri, char *uristring)
 
 	if (position) {
 		*position = '\0';
+#ifndef CONFIG_CE_OFFLINE
 		save_in_uri_map(uristring, position + 1);
+#endif
 	}
 
 	uri->string = uristring;

@@ -154,6 +154,7 @@ timeval_add_interval(timeval_T *t, timeval_T *interval)
 	return t;
 }
 
+#ifndef CONFIG_CE_OFFLINE
 /** @relates timeval_T */
 timeval_T *
 timeval_from_double(timeval_T *t, double x)
@@ -167,6 +168,8 @@ timeval_from_double(timeval_T *t, double x)
 #endif
 	return t;
 }
+
+#endif
 
 /** @relates timeval_T */
 timeval_T *

@@ -1,69 +1,51 @@
-# \# ELinks - an advanced web browser
+# peLinks
 
-ELinks is an advanced and well-established feature-rich text mode web
-(HTTP/FTP/..) browser. ELinks can render both frames and tables, is
-highly customizable and can be extended via scripts. It is very portable
-and runs on a variety of platforms.
+peLinks is a port of [ELinks](https://github.com/rkd77/elinks) to Windows
+CE 2.0 on the HP 360LX. It uses the ELinks text renderer in a native
+window that fits the 360LX’s 640 × 240 grey screen.
 
-The ELinks official website is available at <http://elinks.cz/>.
+Open an HTML file from CompactFlash or browse over the connection
+you already use in Windows CE. I want to use infrared on my 360LX. Serial
+PPP and supported network adapters use the same TCP/IP connection
+in the browser.
 
-Please see the SITES file for mirrors or other recommended sites. If you
-want to install ELinks on your computer, see the INSTALL file for
-further instructions.
+Let me know what works and what doesn’t by opening an issue here.
+Include the 360LX connection you used if the problem is online.
 
-A good starting point is documentation files available in doc/,
-especially the file index.txt.
+Enjoy!<br>
+Dan
 
-If you want to request features or report bugs, see community
-information at <http://elinks.cz/community.html> and feedback
-information available at <http://elinks.cz/feedback.html>.
+![A local HTML page open in peLinks](doc/screenshots/local-page.png)
 
-If you want to write some patches, please first read the doc/hacking.txt
-document.
+![An HTTPS page open in peLinks](doc/screenshots/https.png)
 
-If you want to add a new language or update the translation for an
-existing one, please read po/README document.
+![Find highlights text on a page](doc/screenshots/find.png)
 
-If you want to write some documentation, well, you’re welcome! ;)
+Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
 
-# Historical notes
+## Use it
 
-Initially, ELinks was a development version of Links (Lynx-like text WWW
-browser), with more liberal features policy and development style. Its
-purpose was to provide an alternative to Links, and to test and tune
-various new features, but still provide good rock-solid releases inside
-stable branches.
+- Choose **Open** to open a local HTML file.
+- Press Ctrl+L to enter a web address. Press Enter to load it.
+- Choose **Connect** to dial a saved Remote Networking profile.
+- Use Tab to select links and Enter to follow them.
+- Use Up and Down to scroll. Left and Right go Back and Forward.
+- Choose **Browse** for history, bookmarks, Find and **Save Page**.
+- Press Escape to stop loading.
 
-Why not contribute to Links instead? Well, first I made a bunch of
-patches for the original Links, but Mikulas wasn’t around to integrate
-them, so I started releasing my fork. When he came back, a significant
-number of them got refused because Mikulas did not like them as he just
-wouldn’t have any use for them himself. He aims to keep Links at a
-relatively closed feature set and merge only new features which he
-himself needs. It has the advantage that the tree is very narrow and the
-code is small and contains very little bloat.
+HTTPS uses TLS 1.2 and 1.3 on the 360LX. Set the device clock and keep the
+public CA bundle and your private HTTPS seed beside the executable. The
+[CompactFlash and connection guide](ce/INSTALL.md) covers setup, including
+direct infrared PPP.
 
-ELinks, on the contrary, aims to provide a full-featured web browser,
-superior to both lynx and w3m and with the power (but not slowness and
-memory usage) of Mozilla, Konqueror and similar browsers. However, to
-prevent drastic bloating of the code, the development is driven in the
-course of modularization and separation of add-on modules (like cookies,
-bookmarks, ssl, scripting etc).
+peLinks is a text browser for local HTML and sites that serve HTML
+directly. The CE build leaves out JavaScript and inline images.
 
-For more details about ELinks history, please see
-<http://elinks.cz/history.html>.
+## Build
 
-If you are more interested in the history and various Links clones and
-versions, you can examine the website at <https://web.archive.org/web/20100925114203/http://links.sourceforge.net/>.
+The CE build uses the SH3 tools from eMbedded Visual Tools 3.0 under Wine.
+See the [build instructions](ce/README.md) for the pMail toolchain and
+Mbed TLS source paths.
 
-Old ELinks team lost interest in ELinks development somehow. felinks
-(fork of elinks) is continuation of elinks based on the master branch of
-the original elinks repo with main releases (new features and other
-incompatible changes) no more often than 1 yearly, and point releases
-(bugfixes) no more often than once a month.
-
-Repository was renamed to elinks on 2020-12-01 with Petr’s approval.
-
-Main repo is at <https://github.com/rkd77/elinks.git>.
-
-vim: textwidth=80
+The original [ELinks README](doc/upstream-readme.md) covers the upstream
+project. See [COPYING](COPYING) for licensing.

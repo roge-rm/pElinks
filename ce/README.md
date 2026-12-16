@@ -1,0 +1,56 @@
+# peLinks for Windows CE 2.0
+
+From the repository root, build the SH3 executable for the HP 360LX.
+
+```sh
+heavy build make -f ce/Makefile
+```
+
+The build uses pMail's eMbedded Visual Tools 3.0 compiler and H/PC 2000 SDK
+under Wine, plus pMail's C99 conversion script and compiler headers. Set
+`PMAIL` if the source checkout is outside `../pMail`, and `CE_PREFIX` if the
+Wine prefix is outside `/mnt/scratch/pMail/wine-evc3`. The build makes its
+own import library from the HP 360LX ROM ordinals recorded by pMail.
+
+Copy `build/ce/peLinks.exe` to the 360LX or its CompactFlash card. Open
+or Ctrl+O opens a local HTML file up to 128 KB. Tab and Shift+Tab move
+through links and form fields. Enter opens the selected link or control.
+Use Up and Down to scroll, Left to go Back and Right to go Forward.
+
+Use Ctrl+L or the address field to enter an address, then press Enter
+or choose Go. peLinks uses the current TCP/IP connection. Connect can
+also dial a saved Remote Networking profile. Escape stops dialling or
+loading.
+
+Browse opens the history, bookmarks, Find and Save Page controls.
+Ctrl+D adds a bookmark, Ctrl+B opens bookmarks and Ctrl+H opens history.
+Press / or Ctrl+F to search the page and F3 for the next match. Ctrl+S saves
+the current web response. Bookmarks and the last successful dial
+profile are stored under `\My Documents\peLinks`. Browser history and
+cookies last for the current session. A form can submit with GET or
+URL-encoded POST. HTTP responses and downloads can be up to 512 KB
+after decompression. The title shows the bytes received during a
+transfer. If the response exceeds the rendering budget, peLinks
+keeps the page already open.
+
+The [installation guide](INSTALL.md) covers CompactFlash and network setup.
+
+## HTTPS files
+
+Close peLinks before adding or updating its trust file. On your host, run
+the following from the repository root, then copy both files beside
+`peLinks.exe` on the 360LX.
+
+```sh
+python3 ce/tls_setup.py bundle pelinks.ca
+python3 ce/tls_setup.py seed pelinks.seed
+```
+
+The bundle command uses the host's trusted CA certificates. To pack a
+different PEM bundle, pass `--pem PATH`. Keep the seed private and
+generate a new one for each device. peLinks updates it before an HTTPS
+connection, so it needs write access to that file. Set the date and time
+on the 360LX before using HTTPS.
+
+The CE build uses Mbed TLS 3.6 sources from pMail's vendor directory by
+default. Set `CE_MBEDTLS` to another compatible source tree if needed.

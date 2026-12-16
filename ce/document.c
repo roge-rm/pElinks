@@ -1,0 +1,321 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "elinks.h"
+
+#include "cache/cache.h"
+#include "document/document.h"
+#include "document/forms.h"
+#include "document/html/renderer.h"
+#include "document/plain/renderer.h"
+#include "document/renderer.h"
+#include "intl/charsets.h"
+#include "protocol/uri.h"
+#include "protocol/header.h"
+#include "terminal/draw.h"
+#include "util/string.h"
+
+#include "browser_form.h"
+
+#include "document.h"
+
+struct ce_page {
+	struct document *document;
+	struct cache_entry entry;
+	struct ce_form_edit *edits;
+};
+
+static void draw_form(struct ce_page *page, const struct el_form_control *control,
+		      const struct link *link);
+
+struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length, int width)
+{
+	struct ce_page *page = calloc(1, sizeof(*page));
+	struct document_options options = { 0 };
+	struct string buffer;
+	char *type;
+	int index;
+
+	if (!page)
+		return NULL;
+	page->entry.uri = get_uri(url, URI_BASE_FRAGMENT);
+	if (!page->entry.uri) {
+		free(page);
+		return NULL;
+	}
+
+	options.default_form_input_size = HTML_DEFAULT_INPUT_SIZE;
+	options.document_width = width;
+	options.color_mode = COLOR_MODE_16;
+	options.cp = options.assume_cp = get_cp_index("UTF-8");
+	options.color_flags = COLOR_ENSURE_CONTRAST;
+	options.margin = 1;
+	options.tables = 1;
+	options.use_tabindex = 1;
+	options.wrap = 1;
+	options.default_style.color.background = 0xffffff;
+	options.default_style.color.foreground = 0x000000;
+	options.default_color.link = 0x000080;
+	options.default_color.vlink = 0x800080;
+	options.default_color.image_link = 0x000080;
+	options.framename = "";
+	options.dump = 1;
+	type = header ? parse_header(header, "Content-Type", NULL) : NULL;
+	if (type && !c_strncasecmp(type, "text/plain", 10) &&
+	    (!type[10] || type[10] == ';' || type[10] == ' '))
+		options.plain = 1;
+	free(type);
+
+	page->document = init_document(&page->entry, &options);
+	if (!page->document) {
+		ce_close_page(page);
+		return NULL;
+	}
+
+	buffer.source = source;
+	buffer.length = length;
+	page->entry.head = header;
+	if (options.plain)
+		render_plain_document(&page->entry, page->document, &buffer);
+	else
+		render_html_document(&page->entry, page->document, &buffer);
+	page->entry.head = NULL;
+	sort_links(page->document);
+	for (index = 0; index < page->document->nlinks; ++index) {
+		const struct link *link = &page->document->links[index];
+		const struct el_form_control *control = get_link_form_control(link);
+
+		if (control)
+			draw_form(page, control, link);
+	}
+	return page;
+}
+
+void ce_close_page(struct ce_page *page)
+{
+	if (!page)
+		return;
+	if (page->document) {
+		ce_form_reset(&page->edits, NULL);
+		object_unlock(page->document);
+		done_document(page->document);
+	}
+	done_uri(page->entry.uri);
+	free(page);
+}
+
+const char *ce_page_title(const struct ce_page *page)
+{
+	return page->document->title;
+}
+
+const struct screen_char *ce_page_row(const struct ce_page *page, int row, unsigned int *length)
+{
+	struct line *line;
+
+	if (row < 0 || row >= page->document->height) {
+		*length = 0;
+		return NULL;
+	}
+	line = &page->document->data[row];
+	*length = line->length;
+	return line->ch.chars;
+}
+
+int ce_page_height(const struct ce_page *page)
+{
+	return page->document->height;
+}
+
+int ce_page_fragment(const struct ce_page *page)
+{
+	struct uri *uri = page->entry.uri;
+	struct string fragment;
+	int row = 0;
+
+	if (!uri->fragmentlen || !init_string(&fragment))
+		return 0;
+	if (add_uri_to_string(&fragment, uri, URI_FRAGMENT)) {
+		decode_uri_string(&fragment);
+		if (fragment.length > 1)
+			row = find_tag(page->document, fragment.source + 1, fragment.length - 1);
+	}
+	done_string(&fragment);
+	return row;
+}
+
+int ce_page_link_count(const struct ce_page *page)
+{
+	return page->document->nlinks;
+}
+
+static const struct link *page_link(const struct ce_page *page, int index)
+{
+	if (index < 0 || index >= ce_page_link_count(page))
+		return NULL;
+	return &page->document->links[index];
+}
+
+int ce_page_link_row(const struct ce_page *page, int index)
+{
+	const struct link *link = page_link(page, index);
+
+	return link && link->npoints ? link->points[0].y : -1;
+}
+
+int ce_page_link_has_cell(const struct ce_page *page, int index, int column, int row)
+{
+	const struct link *link = page_link(page, index);
+	int i;
+
+	if (!link)
+		return 0;
+	for (i = 0; i < link->npoints; i++) {
+		if (link->points[i].x == column && link->points[i].y == row)
+			return 1;
+	}
+	return 0;
+}
+
+int ce_page_link_at(const struct ce_page *page, int column, int row)
+{
+	int index;
+
+	for (index = 0; index < ce_page_link_count(page); index++) {
+		if (ce_page_link_has_cell(page, index, column, row))
+			return index;
+	}
+	return -1;
+}
+
+const char *ce_page_link(const struct ce_page *page, int index)
+{
+	const struct link *link = page_link(page, index);
+
+	return !link || link_is_form(link) ? NULL : link->where;
+}
+
+const struct el_form_control *ce_page_form_control(const struct ce_page *page, int index)
+{
+	const struct link *link = page_link(page, index);
+
+	return link ? get_link_form_control(link) : NULL;
+}
+
+char *ce_page_form_text(const struct ce_page *page, const struct el_form_control *control)
+{
+	const char *text = ce_form_text_edited(page->edits, control);
+	struct conv_table *table;
+
+	if (text)
+		return stracpy(text);
+	text = control->default_value ? control->default_value : "";
+	table = get_translation_table(page->document->cp, get_cp_index("UTF-8"));
+	return convert_string(table, text, strlen(text), -1, CSM_FORM, NULL, NULL, NULL);
+}
+
+int ce_page_form_state(const struct ce_page *page, const struct el_form_control *control)
+{
+	return ce_form_state(page->edits, control);
+}
+
+static void form_glyph(struct document *document, const struct point *point, unicode_val_T value)
+{
+	if (point->y >= 0 && point->y < document->height && point->x >= 0 &&
+	    (unsigned int)point->x < document->data[point->y].length)
+		document->data[point->y].ch.chars[point->x].data = value;
+}
+
+static void draw_form(struct ce_page *page, const struct el_form_control *control,
+		      const struct link *link)
+{
+	const char *text;
+	char *owned = NULL;
+	char *cursor;
+	const char *end;
+	int from = 0;
+	int to = link->npoints;
+	int index;
+
+	switch (control->type) {
+	case FC_CHECKBOX:
+	case FC_RADIO:
+		if (to > 1)
+			form_glyph(page->document, link->points + 1,
+				   ce_page_form_state(page, control) ? 'X' : ' ');
+		return;
+	case FC_SELECT: {
+		int state = ce_page_form_state(page, control);
+
+		text = state >= 0 && state < control->nvalues ? control->labels[state] : "";
+		from = 2;
+		to -= 2;
+		break;
+	}
+	case FC_TEXT:
+	case FC_TEXTAREA:
+	case FC_PASSWORD:
+		owned = ce_page_form_text(page, control);
+		text = owned ? owned : "";
+		break;
+	default:
+		return;
+	}
+	cursor = (char *)text;
+	end = cursor + strlen(cursor);
+	for (index = from; index < to; ++index) {
+		unicode_val_T glyph = '_';
+
+		if (cursor < end) {
+			glyph = utf8_to_unicode(&cursor, end);
+			if (glyph == '\r' || glyph == '\n' || glyph == '\t')
+				glyph = ' ';
+			if (control->type == FC_PASSWORD)
+				glyph = '*';
+		}
+		form_glyph(page->document, link->points + index, glyph);
+	}
+	free(owned);
+}
+
+static void redraw_form(struct ce_page *page, const struct form *form)
+{
+	int index;
+
+	for (index = 0; index < ce_page_link_count(page); ++index) {
+		const struct el_form_control *control = ce_page_form_control(page, index);
+
+		if (control && control->form == form)
+			draw_form(page, control, page_link(page, index));
+	}
+}
+
+int ce_page_form_set_text(struct ce_page *page, const struct el_form_control *control, const char *value)
+{
+	if (!ce_form_set_text(&page->edits, control, value))
+		return 0;
+	redraw_form(page, control->form);
+	return 1;
+}
+
+int ce_page_form_set_state(struct ce_page *page, const struct el_form_control *control, int state)
+{
+	if (!ce_form_set_state(&page->edits, control, state))
+		return 0;
+	redraw_form(page, control->form);
+	return 1;
+}
+
+void ce_page_form_reset(struct ce_page *page, const struct el_form_control *control)
+{
+	if (control->form) {
+		ce_form_reset(&page->edits, control->form);
+		redraw_form(page, control->form);
+	}
+}
+
+int ce_page_form_submit(const struct ce_page *page, const struct el_form_control *control,
+			struct ce_form_submission *submission)
+{
+	return ce_form_submit(page->edits, control, page->document->cp, submission);
+}

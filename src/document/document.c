@@ -473,7 +473,9 @@ done_document(struct document *document)
 	object_unlock(document->cached);
 
 	if (document->uri) done_uri(document->uri);
+#ifndef CONFIG_CE_OFFLINE
 	if (document->querydns) kill_dns_request(&document->querydns);
+#endif
 	mem_free_if(document->ip);
 	mem_free_if(document->title);
 	if (document->frame_desc) free_frameset_desc(document->frame_desc);
@@ -622,6 +624,7 @@ get_document_css_magic(struct document *document)
 #define check_document_css_magic(document) 1
 #endif
 
+#ifndef CONFIG_CE_OFFLINE
 void
 update_cached_document_options(struct session *ses)
 {
@@ -646,6 +649,8 @@ update_cached_document_options(struct session *ses)
 	}
 }
 
+#endif /* CONFIG_CE_OFFLINE */
+
 static void
 add_to_document_list(LIST_OF(struct document_list) *list, struct document *document)
 {
@@ -659,6 +664,7 @@ add_to_document_list(LIST_OF(struct document_list) *list, struct document *docum
 	add_to_list_end(*list, item);
 }
 
+#ifndef CONFIG_CE_OFFLINE
 struct document *
 get_cached_document(struct cache_entry *cached, struct document_options *options)
 {
@@ -812,6 +818,8 @@ done_documents(struct module *module)
 	free_tags_lookup();
 	free_table_cache();
 }
+
+#endif /* CONFIG_CE_OFFLINE */
 
 #ifdef CONFIG_ECMASCRIPT
 
@@ -1077,6 +1085,7 @@ remove_document_from_document(struct document *dest, struct document *src, int y
 	//sort_links(dest);
 }
 
+#ifndef CONFIG_CE_OFFLINE
 struct module document_module = struct_module(
 	/* Because this module is listed in main_modules rather than
 	 * in builtin_modules, its name does not appear in the user
@@ -1090,3 +1099,5 @@ struct module document_module = struct_module(
 	/* done: */		done_documents,
 	/* getname: */	NULL
 );
+
+#endif /* CONFIG_CE_OFFLINE */

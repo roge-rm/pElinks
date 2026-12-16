@@ -1,0 +1,258 @@
+#include <string.h>
+
+#include "elinks.h"
+#include "protocol/header.h"
+#include "util/conv.h"
+#include "util/memory.h"
+#include "http_wire.h"
+#ifdef CONFIG_CE_GZIP
+#include "http_gzip.h"
+#endif
+
+static int read_size(const char *text, int base, int *length)
+{
+	const char *start = text;
+	int size = 0;
+
+	while (*text) {
+		int letter = c_toupper((unsigned char)*text);
+		int digit;
+
+		if (letter >= '0' && letter <= '9')
+			digit = letter - '0';
+		else if (letter >= 'A' && letter <= 'F')
+			digit = letter - 'A' + 10;
+		else
+			break;
+		if (digit >= base)
+			break;
+		if (size > (CE_HTTP_MAX_BODY - digit) / base)
+			return -1;
+		size = size * base + digit;
+		++text;
+	}
+	if (text == start || (*text && !(base == 16 && *text == ';')))
+		return 0;
+	*length = size;
+	return 1;
+}
+
+/* The terminator is present and the caller already checked for NUL bytes. */
+static int response_status(const char *header, int length)
+{
+	int status = 0;
+	int i;
+
+	if (length < 16 || strncmp(header, "HTTP/1.", 7) ||
+	    (header[7] != '0' && header[7] != '1') || header[8] != ' ' ||
+	    (header[12] != ' ' && header[12] != '\r'))
+		return 0;
+	for (i = 9; i != 12; ++i) {
+		if (header[i] < '0' || header[i] > '9')
+			return 0;
+		status = status * 10 + header[i] - '0';
+	}
+	return status >= 100 && status <= 599 ? status : 0;
+}
+
+static enum ce_http_error read_header(struct ce_http_wire *wire)
+{
+	char *encoding;
+	char *transfer;
+	char *length;
+	char *next = NULL;
+	char *duplicate;
+	enum ce_http_error error = CE_HTTP_OK;
+
+	wire->status = response_status(wire->header, wire->header_length);
+	if (!wire->status || wire->status == 101)
+		return CE_HTTP_BAD_RESPONSE;
+	if (wire->status < 200) {
+		if (++wire->interim_count > 8)
+			return CE_HTTP_BAD_RESPONSE;
+		wire->header_length = 0;
+		return CE_HTTP_OK;
+	}
+	if (wire->status == 204 || wire->status == 205 || wire->status == 304) {
+		wire->done = 1;
+		return CE_HTTP_OK;
+	}
+
+	encoding = parse_header(wire->header, "Content-Encoding", NULL);
+	if (encoding && c_strcasecmp(encoding, "identity")) {
+#ifdef CONFIG_CE_GZIP
+		wire->gzip = !c_strcasecmp(encoding, "gzip") || !c_strcasecmp(encoding, "x-gzip");
+#endif
+		mem_free(encoding);
+		if (!wire->gzip)
+			return CE_HTTP_UNSUPPORTED_ENCODING;
+	} else {
+		mem_free_if(encoding);
+	}
+
+	transfer = parse_header(wire->header, "Transfer-Encoding", &next);
+	duplicate = next ? parse_header(next, "Transfer-Encoding", NULL) : NULL;
+	if (duplicate)
+		error = CE_HTTP_BAD_RESPONSE;
+	mem_free_if(duplicate);
+	next = NULL;
+	length = parse_header(wire->header, "Content-Length", &next);
+	duplicate = next ? parse_header(next, "Content-Length", NULL) : NULL;
+	if (duplicate || (transfer && length))
+		error = CE_HTTP_BAD_RESPONSE;
+	mem_free_if(duplicate);
+
+	if (!error && transfer) {
+		if (c_strcasecmp(transfer, "chunked"))
+			error = CE_HTTP_UNSUPPORTED_ENCODING;
+		else
+			wire->framing = CE_HTTP_CHUNK_LINE;
+	} else if (!error && length) {
+		int parsed = read_size(length, 10, &wire->remaining);
+
+		if (parsed <= 0)
+			error = parsed < 0 ? CE_HTTP_TOO_LARGE : CE_HTTP_BAD_RESPONSE;
+		wire->framing = CE_HTTP_FIXED_BODY;
+		wire->done = parsed > 0 && !wire->remaining;
+	} else {
+		wire->framing = CE_HTTP_CLOSE_BODY;
+	}
+	mem_free_if(transfer);
+	mem_free_if(length);
+	return error;
+}
+
+static enum ce_http_error read_chunk_line(struct ce_http_wire *wire, char byte)
+{
+	int parsed;
+
+	if (byte != '\n') {
+		if (!byte || wire->line_length >= sizeof(wire->line) - 1 ||
+		    (wire->line_length && wire->line[wire->line_length - 1] == '\r'))
+			return CE_HTTP_BAD_RESPONSE;
+		wire->line[wire->line_length++] = byte;
+		return CE_HTTP_OK;
+	}
+	if (!wire->line_length || wire->line[wire->line_length - 1] != '\r')
+		return CE_HTTP_BAD_RESPONSE;
+	wire->line[--wire->line_length] = 0;
+	if (wire->framing == CE_HTTP_TRAILER) {
+		wire->trailer_length += wire->line_length + 2;
+		if (wire->trailer_length > CE_HTTP_MAX_HEADER)
+			return CE_HTTP_TOO_LARGE;
+		if (!wire->line_length)
+			wire->done = 1;
+	} else {
+		parsed = read_size(wire->line, 16, &wire->remaining);
+		if (!parsed)
+			return CE_HTTP_BAD_RESPONSE;
+		if (parsed < 0 || wire->remaining > CE_HTTP_MAX_BODY - wire->body.length)
+			return CE_HTTP_TOO_LARGE;
+		wire->framing = wire->remaining ? CE_HTTP_CHUNK_BODY : CE_HTTP_TRAILER;
+	}
+	wire->line_length = 0;
+	return CE_HTTP_OK;
+}
+
+int ce_http_wire_start(struct ce_http_wire *wire)
+{
+	wire->framing = CE_HTTP_HEADER;
+	wire->header_length = 0;
+	wire->line_length = 0;
+	wire->trailer_length = 0;
+	wire->interim_count = 0;
+	wire->remaining = 0;
+	wire->status = 0;
+	wire->done = 0;
+	wire->gzip = 0;
+	return init_string(&wire->body) != NULL;
+}
+
+enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data, int length)
+{
+	enum ce_http_error error = CE_HTTP_OK;
+
+	while (length && !wire->done && !error) {
+		int count = 1;
+
+		switch (wire->framing) {
+		case CE_HTTP_HEADER:
+			if (!*data)
+				return CE_HTTP_BAD_RESPONSE;
+			if (wire->header_length == CE_HTTP_MAX_HEADER)
+				return CE_HTTP_TOO_LARGE;
+			wire->header[wire->header_length++] = *data;
+			if (wire->header_length >= 4 && *data == '\n' &&
+			    !memcmp(wire->header + wire->header_length - 4, "\r\n\r\n", 4)) {
+				wire->header[wire->header_length] = 0;
+				error = read_header(wire);
+			}
+			break;
+		case CE_HTTP_CHUNK_LINE:
+		case CE_HTTP_TRAILER:
+			error = read_chunk_line(wire, *data);
+			break;
+		case CE_HTTP_CHUNK_END:
+			if (*data != (wire->remaining == 2 ? '\r' : '\n'))
+				return CE_HTTP_BAD_RESPONSE;
+			if (!--wire->remaining)
+				wire->framing = CE_HTTP_CHUNK_LINE;
+			break;
+		case CE_HTTP_FIXED_BODY:
+		case CE_HTTP_CHUNK_BODY:
+		case CE_HTTP_CLOSE_BODY:
+			count = wire->framing == CE_HTTP_CLOSE_BODY || length < wire->remaining
+				? length : wire->remaining;
+			if (count > CE_HTTP_MAX_BODY - wire->body.length)
+				return CE_HTTP_TOO_LARGE;
+			if (!add_bytes_to_string(&wire->body, data, count))
+				return CE_HTTP_NO_MEMORY;
+			if (wire->framing != CE_HTTP_CLOSE_BODY && !(wire->remaining -= count)) {
+				if (wire->framing == CE_HTTP_FIXED_BODY) {
+					wire->done = 1;
+				} else {
+					wire->framing = CE_HTTP_CHUNK_END;
+					wire->remaining = 2;
+				}
+			}
+			break;
+		}
+		data += count;
+		length -= count;
+	}
+	return error;
+}
+
+enum ce_http_error ce_http_wire_end(struct ce_http_wire *wire)
+{
+	if (!wire->done && wire->framing != CE_HTTP_CLOSE_BODY)
+		return CE_HTTP_BAD_RESPONSE;
+	wire->done = 1;
+	return CE_HTTP_OK;
+}
+
+enum ce_http_error ce_http_wire_decode(struct ce_http_wire *wire)
+{
+#ifdef CONFIG_CE_GZIP
+	if (wire->gzip) {
+		char *decoded;
+		int length;
+		enum ce_http_error error = ce_http_gunzip(wire->body.source, wire->body.length,
+							 &decoded, &length);
+
+		if (error)
+			return error;
+		mem_free(wire->body.source);
+		wire->body.source = decoded;
+		wire->body.length = length;
+	}
+#else
+	(void)wire;
+#endif
+	return CE_HTTP_OK;
+}
+
+void ce_http_wire_close(struct ce_http_wire *wire)
+{
+	done_string(&wire->body);
+}

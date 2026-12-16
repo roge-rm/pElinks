@@ -478,6 +478,7 @@ process_head(struct html_context *html_context, char *head)
 
 
 
+#ifndef CONFIG_CE_OFFLINE
 static int
 look_for_map(char **pos, char *eof, struct uri *uri,
              struct document_options *options)
@@ -768,6 +769,8 @@ get_image_map(char *head, char *pos, char *eof,
 
 
 
+
+#endif /* CONFIG_CE_OFFLINE */
 
 void *
 init_html_parser_state(struct html_context *html_context,

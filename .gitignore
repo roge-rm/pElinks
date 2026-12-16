@@ -2,6 +2,7 @@ acinclude.m4
 aclocal.m4
 config.cache
 config.h
+!/ce/config.h
 config.h.in
 config.log
 config.status
@@ -22,3 +23,5 @@ elinks
 features.log
 src/elinks.exe
 test/server/__pycache__
+
+/build/ce/

@@ -96,6 +96,10 @@ static void put_chars(struct html_context *, const char *, int);
 
 #define SPACES_GRANULARITY	0x7F
 
+#ifdef CONFIG_OS_WINCE
+#include "browser_memory.h"
+#endif
+
 #define ALIGN_SPACES(x, o, n) mem_align_alloc(x, o, n, SPACES_GRANULARITY)
 
 static inline void
@@ -435,10 +439,14 @@ set_hline(struct html_context *html_context, const char *chars, int charslen,
 		 * incomplete character in document->buf, then
 		 * the first byte of input can result in a double-cell
 		 * character, so we must reserve one extra element.  */
-		/* But, ascii replacements complicates this because a single
-		   codepoint may be rendered to as much as 20 chars */
+#ifdef CONFIG_CODEPOINT
+		/* A codepoint replaced with ASCII can take up to 20 cells. */
 		orig_length = realloc_line(html_context, document,
 					   Y(y), X(x) + charslen * 20);
+#else
+		orig_length = realloc_line(html_context, document,
+					   Y(y), X(x) + charslen);
+#endif
 		if (orig_length < 0) /* error */
 			return 0;
 
@@ -705,7 +713,7 @@ move_links(struct html_context *html_context, int xf, int yf, int xt, int yt)
 	assert(part && part->document);
 	if_assert_failed return;
 
-	if (!realloc_lines(part->document, Y(yt)))
+	if (yt >= 0 && !realloc_lines(part->document, Y(yt)))
 		return;
 
 	for (; nlink < part->document->nlinks; nlink++) {
@@ -2631,7 +2639,10 @@ render_html_document(struct cache_entry *cached, struct document *document,
 	                                start, end, &head, &title,
 	                                put_chars_conv, line_break,
 	                                html_special);
-	if (!html_context) return;
+	if (!html_context) {
+		done_string(&head);
+		return;
+	}
 
 	html_context->rendered_as_image = cached->rendered_as_image;
 #ifdef CONFIG_LIBDOM
@@ -2680,6 +2691,10 @@ render_html_document(struct cache_entry *cached, struct document *document,
 		for (i = 0; i < document->height; i++)
 			int_lower_bound(&document->width, document->data[i].length);
 	}
+#ifdef CONFIG_OS_WINCE
+	if (document->width > CE_RENDER_MAX_COLUMNS)
+		ce_heap_fail_render(CE_RENDER_TOO_WIDE);
+#endif
 
 #if 1
 	document->options.needs_width = 1;

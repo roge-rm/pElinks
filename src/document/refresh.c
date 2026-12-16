@@ -52,7 +52,11 @@ void
 kill_document_refresh(struct document_refresh *refresh)
 {
 	ELOG
+#ifndef CONFIG_CE_OFFLINE
 	kill_timer(&refresh->timer);
+#else
+	(void)refresh;
+#endif
 }
 
 void
@@ -64,6 +68,7 @@ done_document_refresh(struct document_refresh *refresh)
 	mem_free(refresh);
 }
 
+#ifndef CONFIG_CE_OFFLINE
 /** Timer callback for document_refresh.timer.  As explained in
  * install_timer(), this function must erase the expired timer ID from
  * all variables.  */
@@ -167,3 +172,5 @@ start_document_refreshes(struct session *ses)
 
 	start_document_refresh(ses->doc_view->document->refresh, ses->doc_view);
 }
+
+#endif /* CONFIG_CE_OFFLINE */

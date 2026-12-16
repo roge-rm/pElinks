@@ -1,0 +1,124 @@
+#include <windows.h>
+
+#include "tls_platform.h"
+
+static HANDLE open_near_executable(const WCHAR *name, DWORD access, DWORD sharing)
+{
+	WCHAR path[MAX_PATH];
+	DWORD length = GetModuleFileName(NULL, path, MAX_PATH);
+	DWORD index;
+
+	if (!length || length >= MAX_PATH)
+		return INVALID_HANDLE_VALUE;
+	while (length && path[length - 1] != L'\\')
+		--length;
+	for (index = 0; name[index]; ++index) {
+		if (length + index >= MAX_PATH - 1)
+			return INVALID_HANDLE_VALUE;
+		path[length + index] = name[index];
+	}
+	path[length + index] = 0;
+	return CreateFile(path, access, sharing, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+void *ce_tls_open_seed(unsigned char seed[CE_TLS_SEED_SIZE])
+{
+	HANDLE file = open_near_executable(L"pelinks.seed", GENERIC_READ | GENERIC_WRITE, 0);
+
+	if (file == INVALID_HANDLE_VALUE)
+		return NULL;
+	if (ce_tls_file_size(file) != CE_TLS_SEED_SIZE ||
+	    !ce_tls_read_file(file, seed, CE_TLS_SEED_SIZE)) {
+		CloseHandle(file);
+		return NULL;
+	}
+	return file;
+}
+
+int ce_tls_replace_seed(void *file, const unsigned char seed[CE_TLS_SEED_SIZE])
+{
+	DWORD count;
+
+	return SetFilePointer(file, 0, NULL, FILE_BEGIN) == 0 &&
+	       WriteFile(file, seed, CE_TLS_SEED_SIZE, &count, NULL) &&
+	       count == CE_TLS_SEED_SIZE && FlushFileBuffers(file);
+}
+
+void *ce_tls_open_bundle(void)
+{
+	HANDLE file = open_near_executable(L"pelinks.ca", GENERIC_READ, FILE_SHARE_READ);
+
+	return file == INVALID_HANDLE_VALUE ? NULL : file;
+}
+
+int ce_tls_read_file(void *file, void *data, unsigned long bytes)
+{
+	DWORD count;
+
+	return ReadFile(file, data, bytes, &count, NULL) && count == bytes;
+}
+
+int ce_tls_skip_file(void *file, unsigned long bytes)
+{
+	return SetFilePointer(file, (LONG)bytes, NULL, FILE_CURRENT) != 0xffffffffUL;
+}
+
+int ce_tls_rewind_bundle(void *file, unsigned long offset)
+{
+	return SetFilePointer(file, (LONG)offset, NULL, FILE_BEGIN) == offset;
+}
+
+unsigned long ce_tls_file_size(void *file)
+{
+	return GetFileSize(file, NULL);
+}
+
+void ce_tls_close_file(void *file)
+{
+	CloseHandle(file);
+}
+
+static unsigned long days_before_year(unsigned long year)
+{
+	unsigned long years = year - 1;
+
+	return years * 365 + years / 4 - years / 100 + years / 400;
+}
+
+unsigned long ce_tls_epoch(unsigned int year, unsigned int month, unsigned int day,
+			  unsigned int hour, unsigned int minute, unsigned int second)
+{
+	static const unsigned short month_start[] = {
+		0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334
+	};
+	unsigned long days;
+
+	if (year > 2099)
+		return 4102444799UL;
+	if (year < 1970 || month < 1 || month > 12 || day < 1 || day > 31)
+		return 0;
+	days = days_before_year(year) - days_before_year(1970);
+	days += month_start[month - 1] + day - 1;
+	if (month > 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))
+		++days;
+	return ((days * 24 + hour) * 60 + minute) * 60 + second;
+}
+
+unsigned long ce_tls_time(unsigned long *result)
+{
+	SYSTEMTIME time;
+	unsigned long seconds = 0;
+
+	GetSystemTime(&time);
+	if (time.wYear >= 2020 && time.wYear <= 2099)
+		seconds = ce_tls_epoch(time.wYear, time.wMonth, time.wDay, time.wHour,
+				      time.wMinute, time.wSecond);
+	if (result)
+		*result = seconds;
+	return seconds;
+}
+
+unsigned long ce_tls_ticks(void)
+{
+	return GetTickCount();
+}

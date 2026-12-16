@@ -21,6 +21,7 @@
 #include "viewer/text/draw.h"
 
 
+#ifndef CONFIG_CE_OFFLINE
 void
 init_document_options(struct session *ses, struct document_options *doo)
 {
@@ -149,6 +150,8 @@ init_document_options(struct session *ses, struct document_options *doo)
 #endif
 }
 
+#endif /* CONFIG_CE_OFFLINE */
+
 int
 compare_opt(struct document_options *o1, struct document_options *o2)
 {
@@ -182,6 +185,7 @@ done_document_options(struct document_options *options)
 	mem_free(options->image_link.suffix);
 }
 
+#ifndef CONFIG_CE_OFFLINE
 void
 toggle_document_option(struct session *ses, const char *option_name)
 {
@@ -208,3 +212,5 @@ toggle_document_option(struct session *ses, const char *option_name)
 
 	draw_formatted(ses, 1);
 }
+
+#endif /* CONFIG_CE_OFFLINE */

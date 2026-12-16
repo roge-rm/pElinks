@@ -1,0 +1,10 @@
+#ifndef PELINKS_CE_TLS_H
+#define PELINKS_CE_TLS_H
+
+#include "http.h"
+
+extern const struct ce_http_tls ce_http_tls_backend;
+const char *ce_tls_error_text(int error);
+void ce_tls_shutdown(void);
+
+#endif

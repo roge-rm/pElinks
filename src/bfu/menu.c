@@ -35,6 +35,7 @@
 #define L_MAINMENU_SPACE	2
 #define R_MAINMENU_SPACE	2
 
+#ifndef CONFIG_CE_OFFLINE
 /* Left and right padding spaces around labels in main menu. */
 #define L_MAINTEXT_SPACE	1
 #define R_MAINTEXT_SPACE	1
@@ -73,6 +74,8 @@ deselect_mainmenu(struct terminal *term, struct menu *menu)
 	add_to_list_end(term->windows, menu->win);
 }
 
+#endif /* CONFIG_CE_OFFLINE */
+
 static inline int
 count_items(struct menu_item *items)
 {
@@ -89,6 +92,8 @@ count_items(struct menu_item *items)
 
 	return i;
 }
+
+#ifndef CONFIG_CE_OFFLINE
 
 static void
 free_menu_items(struct menu_item *items)
@@ -1403,6 +1408,8 @@ mainmenu_handler(struct window *win, struct term_event *ev)
 			break;
 	}
 }
+
+#endif /* CONFIG_CE_OFFLINE */
 
 /* For dynamic menus the last (cleared) item is used to mark the end. */
 #define realloc_menu_items(mi_, size) \

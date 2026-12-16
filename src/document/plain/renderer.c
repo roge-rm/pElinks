@@ -67,12 +67,23 @@ struct plain_renderer {
 #define realloc_document_links(doc, size) \
 	ALIGN_LINK(&(doc)->links, (doc)->nlinks, size)
 
+#ifdef CONFIG_OS_WINCE
+#include "browser_memory.h"
+#endif
+
 static struct screen_char *
 realloc_line(struct document *document, int x, int y)
 {
 	ELOG
-	struct line *line = realloc_lines(document, y);
+	struct line *line;
 
+#ifdef CONFIG_OS_WINCE
+	if (x < 0 || x > CE_RENDER_MAX_COLUMNS) {
+		ce_heap_fail_render(CE_RENDER_TOO_WIDE);
+		return NULL;
+	}
+#endif
+	line = realloc_lines(document, y);
 	if (!line) return NULL;
 
 	if (x != line->length) {
@@ -888,11 +899,15 @@ add_document_lines(struct plain_renderer *renderer)
 
 		/* We will touch the supplied source, so better replicate it. */
 		xsource = memacpy(source, width);
-		if (!xsource) continue;
+		if (!xsource) return;
 
 		added = add_document_line(renderer, xsource, width);
 		mem_free(xsource);
 
+#ifdef CONFIG_OS_WINCE
+		if (ce_heap_render_failed())
+			return;
+#endif
 		if (added) {
 			/* Add (search) nodes on a line by line basis */
 			add_node(renderer, 0, added, 1);

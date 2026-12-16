@@ -106,6 +106,7 @@ create_frameset(struct frameset_param *fp)
 	return fd;
 }
 
+#ifndef CONFIG_CE_OFFLINE
 static void
 add_frame_to_list(struct session *ses, struct document_view *doc_view)
 {
@@ -299,6 +300,8 @@ format_frames(struct session *ses, struct frameset_desc *fsd,
 	}
 }
 
+
+#endif /* CONFIG_CE_OFFLINE */
 
 /* Frame width computation tools */
 

@@ -35,6 +35,10 @@
 #include "util/memory.h"
 #include "util/string.h"
 
+#ifdef CONFIG_OS_WINCE
+#include "browser_memory.h"
+#endif
+
 /* Unsafe macros */
 #include "document/html/internal.h"
 
@@ -715,6 +719,10 @@ main_loop:
 		int namelen, endingtag;
 		int dotcounter = 0;
 
+#ifdef CONFIG_OS_WINCE
+		if (ce_heap_render_failed())
+			goto done;
+#endif
 		if (!noupdate) {
 			html_context->part = part;
 			html_context->eoff = eof;
@@ -855,6 +863,9 @@ ng:
 
 	if (noupdate) put_chrs(html_context, base_pos, html - base_pos);
 	ln_break(html_context, 1);
+#ifdef CONFIG_OS_WINCE
+done:
+#endif
 	/* Restore the part in case the html_context was trashed in the last
 	 * iteration so that when destroying the stack in the caller we still
 	 * get the right part pointer. */

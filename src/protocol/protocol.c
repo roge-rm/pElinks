@@ -67,32 +67,38 @@ struct protocol_backend {
 	unsigned int keep_double_slashes:1;
 };
 
+#ifdef CONFIG_CE_OFFLINE
+#define BACKEND(handler) NULL
+#else
+#define BACKEND(handler) handler
+#endif
+
 static const struct protocol_backend protocol_backends[] = {
-	{ "about",	   0, about_protocol_handler,		0, 0, 1, 0, 1 },
-	{ "bittorrent",	   0, bittorrent_protocol_handler,	0, 0, 1, 0, 1 },
-	{ "bittorrent-peer",0,bittorrent_peer_protocol_handler, 1, 1, 0, 0, 1 },
-	{ "data",	   0, data_protocol_handler,		0, 0, 1, 0, 1 },
-	{ "dgi",	   0, dgi_protocol_handler,		0, 0, 0, 0, 0 },
-	{ "file",	   0, file_protocol_handler,		1, 0, 0, 0, 0 },
-	{ "finger",	  79, finger_protocol_handler,		1, 1, 0, 0, 1 },
-	{ "fsp",	  21, fsp_protocol_handler,		1, 1, 0, 0, 1 },
-	{ "ftp",	  21, ftp_protocol_handler,		1, 1, 0, 0, 0 },
-	{ "ftpes",	  21, ftpes_protocol_handler,		1, 1, 0, 0, 0 },
-	{ "gemini",	1965, gemini_protocol_handler,  1, 1, 0, 1, 1 },
-	{ "gopher",	  70, gopher_protocol_handler,		1, 1, 0, 0, 1 },
-	{ "http",	  80, http_protocol_handler,		1, 1, 0, 0, 1 },
-	{ "https",	 443, https_protocol_handler,		1, 1, 0, 1, 1 },
+	{ "about",	   0, BACKEND(about_protocol_handler),		0, 0, 1, 0, 1 },
+	{ "bittorrent",	   0, BACKEND(bittorrent_protocol_handler),	0, 0, 1, 0, 1 },
+	{ "bittorrent-peer",0,BACKEND(bittorrent_peer_protocol_handler), 1, 1, 0, 0, 1 },
+	{ "data",	   0, BACKEND(data_protocol_handler),		0, 0, 1, 0, 1 },
+	{ "dgi",	   0, BACKEND(dgi_protocol_handler),		0, 0, 0, 0, 0 },
+	{ "file",	   0, BACKEND(file_protocol_handler),		1, 0, 0, 0, 0 },
+	{ "finger",	  79, BACKEND(finger_protocol_handler),		1, 1, 0, 0, 1 },
+	{ "fsp",	  21, BACKEND(fsp_protocol_handler),		1, 1, 0, 0, 1 },
+	{ "ftp",	  21, BACKEND(ftp_protocol_handler),		1, 1, 0, 0, 0 },
+	{ "ftpes",	  21, BACKEND(ftpes_protocol_handler),		1, 1, 0, 0, 0 },
+	{ "gemini",	1965, BACKEND(gemini_protocol_handler),  1, 1, 0, 1, 1 },
+	{ "gopher",	  70, BACKEND(gopher_protocol_handler),		1, 1, 0, 0, 1 },
+	{ "http",	  80, BACKEND(http_protocol_handler),		1, 1, 0, 0, 1 },
+	{ "https",	 443, BACKEND(https_protocol_handler),		1, 1, 0, 1, 1 },
 	{ "javascript",	   0, NULL,				0, 0, 1, 0, 1 },
-	{ "mailcap",	   0, mailcap_protocol_handler,		0, 0, 1, 0, 0 },
-	{ "mailcaphtml",	   0, mailcap_html_protocol_handler,		0, 0, 1, 0, 0 },
-	{ "news",	   0, news_protocol_handler,		0, 0, 1, 0, 1 },
-	{ "nntp",	 119, nntp_protocol_handler,		1, 1, 0, 0, 0 },
-	{ "nntps",	 563, nntp_protocol_handler,		1, 1, 0, 1, 0 },
-	{ "proxy",	3128, proxy_protocol_handler,		1, 1, 0, 0, 1 },
-	{ "sftp",	  22, sftp_protocol_handler,		1, 1, 0, 0, 0 },
-	{ "smb",	 139, smb_protocol_handler,		1, 1, 0, 0, 1 },
-	{ "snews",	   0, news_protocol_handler,		0, 0, 1, 0, 1 },
-	{ "spartan", 300, spartan_protocol_handler,	1, 1, 0, 0, 1 },
+	{ "mailcap",	   0, BACKEND(mailcap_protocol_handler),		0, 0, 1, 0, 0 },
+	{ "mailcaphtml",	   0, BACKEND(mailcap_html_protocol_handler),		0, 0, 1, 0, 0 },
+	{ "news",	   0, BACKEND(news_protocol_handler),		0, 0, 1, 0, 1 },
+	{ "nntp",	 119, BACKEND(nntp_protocol_handler),		1, 1, 0, 0, 0 },
+	{ "nntps",	 563, BACKEND(nntp_protocol_handler),		1, 1, 0, 1, 0 },
+	{ "proxy",	3128, BACKEND(proxy_protocol_handler),		1, 1, 0, 0, 1 },
+	{ "sftp",	  22, BACKEND(sftp_protocol_handler),		1, 1, 0, 0, 0 },
+	{ "smb",	 139, BACKEND(smb_protocol_handler),		1, 1, 0, 0, 1 },
+	{ "snews",	   0, BACKEND(news_protocol_handler),		0, 0, 1, 0, 1 },
+	{ "spartan", 300, BACKEND(spartan_protocol_handler),	1, 1, 0, 0, 1 },
 
 	/* Keep these last! */
 	{ NULL,		   0, NULL,			0, 0, 1, 0, 1 },
@@ -159,8 +165,10 @@ get_protocol(const char *name, int namelen)
 	/* TODO: In order to fully give higher precedence to user chosen
 	 *	 protocols we have to get some terminal to pass along. */
 
+#ifndef CONFIG_CE_OFFLINE
 	if (get_user_program(NULL, name, namelen))
 		return PROTOCOL_USER;
+#endif
 
 	return PROTOCOL_UNKNOWN;
 }
@@ -236,6 +244,7 @@ get_protocol_handler(protocol_T protocol)
 }
 
 
+#ifndef CONFIG_CE_OFFLINE
 static void
 generic_external_protocol_handler(struct session *ses, struct uri *uri)
 {
@@ -380,3 +389,5 @@ struct module protocol_module = struct_module(
 	/* done: */		NULL,
 	/* getname: */	NULL
 );
+
+#endif /* CONFIG_CE_OFFLINE */

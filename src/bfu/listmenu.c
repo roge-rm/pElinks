@@ -27,6 +27,7 @@
  * and bfu/menu.c (and perhaps others.)
  * We should unify and clarify menu-related code. */
 
+#ifndef CONFIG_CE_OFFLINE
 static int
 menu_contains(struct menu_item *m, int f)
 {
@@ -61,6 +62,19 @@ do_select_submenu(struct terminal *term, void *menu_, void *ses_)
 
 	do_menu_selected(term, menu, ses, sel, 0);
 }
+
+#endif /* CONFIG_CE_OFFLINE */
+
+#ifdef CONFIG_CE_OFFLINE
+/* This callback marks submenus in the parsed form. */
+void do_select_submenu(struct terminal *term, void *menu, void *session)
+{
+	(void)term;
+	(void)menu;
+	(void)session;
+}
+#define selected_item NULL
+#endif
 
 void
 new_menu_item(struct list_menu *menu, char *name, int data, int fullname)

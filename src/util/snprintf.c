@@ -116,8 +116,10 @@ static void fmtstr(char *buffer, size_t *currlen, size_t maxlen,
 		    char *value, int flags, int min, int max);
 static void fmtint(char *buffer, size_t *currlen, size_t maxlen,
 		    long value, int base, int min, int max, int flags);
+#ifndef CONFIG_CE_OFFLINE
 static void fmtfp(char *buffer, size_t *currlen, size_t maxlen,
 		   LDOUBLE fvalue, int min, int max, int flags);
+#endif
 static void dopr_outch(char *buffer, size_t *currlen, size_t maxlen, char c);
 
 /*
@@ -170,7 +172,9 @@ dopr(char *buffer, size_t maxlen, const char *format, va_list args_in)
 	ELOG
 	char ch;
 	LLONG value;
+#ifndef CONFIG_CE_OFFLINE
 	LDOUBLE fvalue;
+#endif
 	char *strvalue;
 	int min;
 	int max;
@@ -336,6 +340,7 @@ dopr(char *buffer, size_t maxlen, const char *format, va_list args_in)
 					value = (long) va_arg(args, unsigned int);
 				fmtint(buffer, &currlen, maxlen, value, 16, min, max, flags);
 				break;
+#ifndef CONFIG_CE_OFFLINE
 			case 'f':
 				if (cflags == DP_C_LDOUBLE)
 					fvalue = va_arg(args, LDOUBLE);
@@ -362,6 +367,7 @@ dopr(char *buffer, size_t maxlen, const char *format, va_list args_in)
 					fvalue = va_arg(args, double);
 				fmtfp(buffer, &currlen, maxlen, fvalue, min, max, flags);
 				break;
+#endif
 			case 'c':
 				dopr_outch(buffer, &currlen, maxlen, va_arg(args, int));
 				break;
@@ -556,6 +562,7 @@ fmtint(char *buffer, size_t *currlen, size_t maxlen,
 	}
 }
 
+#ifndef CONFIG_CE_OFFLINE
 static LDOUBLE
 my_abs(LDOUBLE value)
 {
@@ -793,6 +800,8 @@ fmtfp(char *buffer, size_t *currlen, size_t maxlen,
 }
 
 
+#endif /* CONFIG_CE_OFFLINE */
+
 /* Yes the following preprocessor conditions really must be a ||. Don't muck
  * with this. -- tridge
  *
@@ -801,6 +810,7 @@ fmtfp(char *buffer, size_t *currlen, size_t maxlen,
  * properly according to the autoconf test. -- mbp */
 
 #if !defined(HAVE_VSNPRINTF) || !defined(HAVE_C99_VSNPRINTF)
+
 int
 elinks_vsnprintf(char *str, size_t count, const char *fmt, va_list args)
 {

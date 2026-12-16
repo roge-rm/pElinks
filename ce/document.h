@@ -1,0 +1,30 @@
+#ifndef PELINKS_CE_DOCUMENT_H
+#define PELINKS_CE_DOCUMENT_H
+
+struct ce_page;
+struct screen_char;
+struct el_form_control;
+struct ce_form_submission;
+
+struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length, int width);
+void ce_close_page(struct ce_page *page);
+const char *ce_page_title(const struct ce_page *page);
+const struct screen_char *ce_page_row(const struct ce_page *page, int row, unsigned int *length);
+int ce_page_height(const struct ce_page *page);
+int ce_page_fragment(const struct ce_page *page);
+int ce_page_link_count(const struct ce_page *page);
+int ce_page_link_row(const struct ce_page *page, int link);
+int ce_page_link_at(const struct ce_page *page, int column, int row);
+int ce_page_link_has_cell(const struct ce_page *page, int link, int column, int row);
+const char *ce_page_link(const struct ce_page *page, int link);
+
+const struct el_form_control *ce_page_form_control(const struct ce_page *page, int link);
+char *ce_page_form_text(const struct ce_page *page, const struct el_form_control *control);
+int ce_page_form_state(const struct ce_page *page, const struct el_form_control *control);
+int ce_page_form_set_text(struct ce_page *page, const struct el_form_control *control, const char *value);
+int ce_page_form_set_state(struct ce_page *page, const struct el_form_control *control, int state);
+void ce_page_form_reset(struct ce_page *page, const struct el_form_control *control);
+int ce_page_form_submit(const struct ce_page *page, const struct el_form_control *control,
+			struct ce_form_submission *submission);
+
+#endif

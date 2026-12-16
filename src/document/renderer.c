@@ -56,6 +56,7 @@
 #include "viewer/text/vs.h"
 
 
+#ifndef CONFIG_CE_OFFLINE
 static void
 render_encoded_document(struct cache_entry *cached, struct document *document)
 {
@@ -547,6 +548,8 @@ render_document_frames(struct session *ses, int no_cache)
 	}
 }
 
+#endif /* CONFIG_CE_OFFLINE */
+
 /* comparison function for qsort() */
 static int
 comp_links(const void *v1, const void *v2)
@@ -624,7 +627,7 @@ sort_links(struct document *document)
 	if (!document->lines1) return;
 	document->lines2 = (struct link **)mem_calloc(document->height, sizeof(*document->lines2));
 	if (!document->lines2) {
-		mem_free(document->lines1);
+		mem_free_set(&document->lines1, NULL);
 		return;
 	}
 

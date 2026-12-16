@@ -1,0 +1,14 @@
+LIBRARY WINSOCK
+EXPORTS
+    __WSAFDIsSet @4 NONAME
+    closesocket @7 NONAME
+    connect @8 NONAME
+    gethostbyname @10 NONAME
+    getsockopt @14 NONAME
+    htons @16 NONAME
+    inet_addr @17 NONAME
+    ioctlsocket @19 NONAME
+    recv @23 NONAME
+    select @25 NONAME
+    send @26 NONAME
+    socket @30 NONAME

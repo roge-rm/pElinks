@@ -24,6 +24,7 @@
 #include "util/color.h"
 #include "util/string.h"
 #include "util/time.h"
+#include "util/snprintf.h"
 
 void add_iframeset_entry(struct document *parent, char *url, char *name, int number, int y, int width, int height, int nlink, int hidden)
 {
@@ -72,6 +73,7 @@ void add_iframeset_entry(struct document *parent, char *url, char *name, int num
 	iframeset_desc->n++;
 }
 
+#ifndef CONFIG_CE_OFFLINE
 static void
 add_iframe_to_list(struct session *ses, struct document_view *doc_view)
 {
@@ -265,3 +267,5 @@ format_iframes(struct session *ses, struct document *document, struct document_o
 #endif
 	}
 }
+
+#endif /* CONFIG_CE_OFFLINE */
