@@ -155,7 +155,7 @@ static int init_random(struct tls_connection *connection)
 {
 	void *file = ce_tls_open_seed(connection->seed);
 	unsigned char replacement[CE_TLS_SEED_SIZE];
-	static const unsigned char personalization[] = "peLinks CE TLS";
+	static const unsigned char personalization[] = "pElinks CE TLS";
 	int status = TLS_BAD_SEED;
 	unsigned int different = 0;
 	unsigned int index;
@@ -631,9 +631,9 @@ const char *ce_tls_error_text(int error)
 {
 	switch (error) {
 	case TLS_BAD_CLOCK: return "Set the device's date and time for HTTPS";
-	case TLS_BAD_SEED: return "HTTPS needs a private pelinks.seed file";
-	case TLS_SEED_WRITE_FAILED: return "Could not update pelinks.seed";
-	case TLS_BAD_BUNDLE: return "Could not read the HTTPS trust file pelinks.ca";
+	case TLS_BAD_SEED: return "HTTPS needs a private pElinks.seed file";
+	case TLS_SEED_WRITE_FAILED: return "Could not update pElinks.seed";
+	case TLS_BAD_BUNDLE: return "Could not read the HTTPS trust file pElinks.ca";
 	case TLS_NO_MEMORY:
 	case MBEDTLS_ERR_SSL_ALLOC_FAILED: return "Not enough memory for HTTPS";
 	case TLS_IO_FAILED: return "The HTTPS connection failed";

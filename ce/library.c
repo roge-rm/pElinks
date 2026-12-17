@@ -30,10 +30,10 @@ struct library_header {
 
 #define LIBRARY_MAGIC 0x314c4550UL
 
-static const WCHAR directory[] = L"\\My Documents\\peLinks";
+static const WCHAR directory[] = L"\\My Documents\\pElinks";
 static const WCHAR *const files[] = {
-	L"\\My Documents\\peLinks\\bookmarks.0",
-	L"\\My Documents\\peLinks\\bookmarks.1"
+	L"\\My Documents\\pElinks\\bookmarks.0",
+	L"\\My Documents\\pElinks\\bookmarks.1"
 };
 
 static DWORD checksum(const struct library_data *data)

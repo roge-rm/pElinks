@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the trust and seed files for peLinks."""
+"""Make the trust and seed files for pElinks."""
 
 import argparse
 import hashlib
@@ -80,13 +80,13 @@ def make_bundle(output, source):
     pack = bytearray(b"PLCA0002")
     for der in dict.fromkeys(certs):
         if not 0 < len(der) <= 8192:
-            raise ValueError("CA certificate exceeds the peLinks size limit")
+            raise ValueError("CA certificate exceeds the pElinks size limit")
         name = subject_name(der)
         pack.extend(name_key(name))
         pack.extend(struct.pack(">H", len(der)))
         pack.extend(der)
     if len(pack) > 512 * 1024:
-        raise ValueError("CA pack exceeds the peLinks size limit")
+        raise ValueError("CA pack exceeds the pElinks size limit")
     output.write_bytes(pack)
 
 

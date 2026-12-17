@@ -1,10 +1,10 @@
 [Version]
 Signature="$Windows NT$"
-Provider="peLinks"
+Provider="pElinks"
 CESignature="$Windows CE$"
 
 [CEStrings]
-AppName="peLinks"
+AppName="pElinks"
 InstallDir=%CE1%\%AppName%
 
 [CEDevice]
@@ -17,11 +17,11 @@ CopyFiles=Files.App
 CEShortcuts=Links
 
 [SourceDisksNames]
-1=,"peLinks",,.
+1=,"pElinks",,.
 
 [SourceDisksFiles]
-peLinks.exe=1
-pelinks.ca=1
+pElinks.exe=1
+pElinks.ca=1
 
 [DestinationDirs]
 Files.App=0,%InstallDir%
@@ -29,8 +29,8 @@ Links=0,\Windows\Programs
 DefaultDestDir=0,%InstallDir%
 
 [Files.App]
-peLinks.exe,,,0
-pelinks.ca,,,0
+pElinks.exe,,,0
+pElinks.ca,,,0
 
 [Links]
-peLinks,0,peLinks.exe
+pElinks,0,pElinks.exe

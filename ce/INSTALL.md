@@ -1,37 +1,37 @@
-# peLinks on the HP 360LX
+# pElinks on the HP 360LX
 
 ## Run from CompactFlash
 
 1. Extract the ZIP on your computer. In the extracted folder, run
 
    ```sh
-   python3 tls_setup.py seed pelinks.seed
+   python3 tls_setup.py seed pElinks.seed
    ```
 
-2. Copy `peLinks.exe`, `pelinks.ca` and `pelinks.seed` to the same folder
+2. Copy `pElinks.exe`, `pElinks.ca` and `pElinks.seed` to the same folder
    on a writable CompactFlash card.
-3. Eject the card and insert it into the 360LX. Open `peLinks.exe` in
+3. Eject the card and insert it into the 360LX. Open `pElinks.exe` in
    My Handheld PC. Check the date, time and time zone before opening HTTPS.
 
 Generate a separate seed for each device. Keep it private. To update,
-close peLinks and replace `peLinks.exe` and `pelinks.ca` on the card.
-Keep your existing `pelinks.seed`.
+close pElinks and replace `pElinks.exe` and `pElinks.ca` on the card.
+Keep your existing `pElinks.seed`.
 
 To update the trust file separately, make a new one on your computer and
-copy it over the old `pelinks.ca`.
+copy it over the old `pElinks.ca`.
 
 ```sh
-python3 tls_setup.py bundle pelinks.ca --pem public-roots.pem
+python3 tls_setup.py bundle pElinks.ca --pem public-roots.pem
 ```
 
 `CA-SOURCE.txt` records the source and date of the roots included in the ZIP.
 If the seed is lost, generate a new one with the same command. Keep the
-card writable so peLinks can refresh it.
+card writable so pElinks can refresh it.
 
 ## Get online
 
-Connect in Windows CE Remote Networking, then enter an address in peLinks
-with Ctrl+L and press Enter. You can also use peLinks' Connect menu to dial
+Connect in Windows CE Remote Networking, then enter an address in pElinks
+with Ctrl+L and press Enter. You can also use pElinks' Connect menu to dial
 an existing profile. A connected network adapter, serial or modem PPP, and
 infrared PPP all provide the same TCP/IP path for the browser.
 
@@ -51,17 +51,17 @@ check the clock and public CA file, then try again.
 - Launch from CompactFlash. Open a local HTML file, scroll it and follow a
   link. Check that Back returns to the first page.
 - Connect to your IR peer in Remote Networking. Open an HTTPS page in
-  peLinks and reload it. Quit peLinks and check the IR connection stays up.
-- Disconnect in Remote Networking. Reopen peLinks and dial the saved IR
+  pElinks and reload it. Quit pElinks and check the IR connection stays up.
+- Disconnect in Remote Networking. Reopen pElinks and dial the saved IR
   profile from Connect. Start loading a larger page, press Escape, then
   load a small page. Briefly break IR alignment during a second load, then
   align the devices, reconnect and try again.
 - With the clock set correctly, try an HTTPS test page with an untrusted
-  certificate. Check that peLinks shows an error. Then set the device date
+  certificate. Check that pElinks shows an error. Then set the device date
   well before a working site's certificate is valid and try that site.
   Check for a date or clock error and restore the correct date afterwards.
 - Save a small download to the card and open the file from My Handheld
-  PC. Quit and relaunch peLinks and check that a saved bookmark remains.
+  PC. Quit and relaunch pElinks and check that a saved bookmark remains.
 
 Let me know the ZIP name, which IR peer and profile you used, and how
 long the first and second loads took. For any problem, include the page

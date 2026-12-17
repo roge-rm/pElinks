@@ -95,7 +95,7 @@ static int make_request_line(struct ce_http_request *request)
 	if (uri->portlen && (!add_char_to_string(line, ':') ||
 			     !add_bytes_to_string(line, uri->port, uri->portlen)))
 		return 0;
-	if (!add_to_string(line, "\r\nUser-Agent: peLinks\r\nConnection: close\r\n"))
+	if (!add_to_string(line, "\r\nUser-Agent: pElinks\r\nConnection: close\r\n"))
 		return 0;
 	if (request->body_limit == CE_HTTP_MAX_IMAGE) {
 		if (!add_to_string(line, "Accept: image/png, image/jpeg, image/gif\r\n"

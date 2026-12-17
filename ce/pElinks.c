@@ -7,6 +7,7 @@
 #include "elinks.h"
 #include "document/forms.h"
 #include "protocol/header.h"
+#include "protocol/uri.h"
 #include "terminal/color.h"
 #include "terminal/draw.h"
 #include "util/string.h"
@@ -32,6 +33,7 @@
 #include "utf.h"
 
 #define URL_CAPACITY CE_LIBRARY_URL_SIZE
+#define APP_NAME L"pElinks"
 #define PAGE_LIMIT (128UL * 1024)
 #define NAV_HEIGHT 24
 #define ADDRESS_CAPACITY (URL_CAPACITY - 1)
@@ -54,11 +56,14 @@
 #define COMMAND_IMAGES 114
 #define CONTROL_FORM_EDIT 115
 #define COMMAND_CLOSE 116
+#define CONTROL_ADDRESS 117
+#define COMMAND_ADDRESS 118
 #define COMMAND_PROFILE 200
 #define TOOLBAR_BUTTONS_WIDTH 228
-#define TITLE_WIDTH 128
+#define COMPACT_ADDRESS_WIDTH 130
 #define CLOSE_WIDTH 22
 #define FINISH_FORM_EDIT (WM_APP + 1)
+#define FINISH_ADDRESS_EDIT (WM_APP + 2)
 #define FORM_TEXT_LIMIT 341
 
 enum navigation {
@@ -88,9 +93,11 @@ static int rows = 16;
 static int cell_width = 8;
 static int cell_height = 12;
 static HFONT font;
-static WCHAR header_title[128] = L"peLinks";
-static int header_title_length = 7;
+static WCHAR header_title[128] = APP_NAME;
+static int header_title_length = sizeof(APP_NAME) / sizeof(WCHAR) - 1;
 static HWND address_entry;
+static HWND address_button;
+static int address_editing;
 static HWND go_button;
 static HWND connect_button;
 static HWND file_button;
@@ -120,12 +127,12 @@ int assert_failed;
 void elinks_internal(const char *format, ...)
 {
 	(void)format;
-	OutputDebugString(L"peLinks: internal ELinks error\r\n");
+	OutputDebugString(L"pElinks: internal ELinks error\r\n");
 }
 
 static void show_message(HWND window, const wchar_t *message)
 {
-	MessageBox(window, message, L"peLinks", MB_OK | MB_ICONEXCLAMATION);
+	MessageBox(window, message, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
 	SetFocus(window);
 }
 
@@ -229,9 +236,17 @@ static char *read_file(const WCHAR *path, DWORD *length, DWORD limit)
 	return source;
 }
 
+static int header_buttons_start(int width)
+{
+	return width - int_min(CLOSE_WIDTH, width / 10)
+		- int_min(TOOLBAR_BUTTONS_WIDTH, width / 2) - 2;
+}
+
 static int header_title_width(int width)
 {
-	return int_min(TITLE_WIDTH, width / 5);
+	int available = header_buttons_start(width);
+
+	return available - int_min(COMPACT_ADDRESS_WIDTH, available / 2) - 4;
 }
 
 static void display_title(HWND window, const WCHAR *title)
@@ -242,6 +257,8 @@ static void display_title(HWND window, const WCHAR *title)
 	     title[header_title_length]; ++header_title_length)
 		header_title[header_title_length] = title[header_title_length];
 	SetWindowText(window, title);
+	if (address_editing)
+		return;
 	GetClientRect(window, &area);
 	area.right = header_title_width(area.right);
 	area.bottom = NAV_HEIGHT;
@@ -256,7 +273,7 @@ static void set_title(HWND window)
 	if (text && ce_utf8_to_wide(text, title, sizeof_array(title)))
 		display_title(window, title);
 	else
-		display_title(window, L"peLinks");
+		display_title(window, APP_NAME);
 }
 
 static int scroll_limit(void)
@@ -330,7 +347,7 @@ static int finish_form_edit(HWND window, int save)
 		if (!ce_wide_to_utf8(text, value, sizeof(value)) ||
 		    !ce_page_form_set_text(page, field, value)) {
 			form_entry_busy = 1;
-			MessageBox(window, L"Could not change the form field.", L"peLinks",
+			MessageBox(window, L"Could not change the form field.", APP_NAME,
 				   MB_OK | MB_ICONEXCLAMATION);
 			SetFocus(entry);
 			form_entry_busy = 0;
@@ -366,12 +383,70 @@ static void scroll_page(HWND window, int old_top)
 
 static void show_address(const char *url)
 {
-	WCHAR address[ADDRESS_CAPACITY + 1];
+	struct uri *uri;
+	WCHAR address[254];
+	char host[254];
+	const WCHAR *label = L"Address...";
 
-	if (ce_utf8_to_wide(url, address, sizeof_array(address)))
+	if (!c_strncasecmp(url, "file:", 5)) {
+		SetWindowText(address_button, L"Local file");
+		return;
+	}
+	uri = *url ? get_uri((char *)url, URI_BASE) : NULL;
+	if (uri && uri->hostlen && uri->hostlen < sizeof(host)) {
+		memcpy(host, uri->host, uri->hostlen);
+		host[uri->hostlen] = 0;
+		if (ce_utf8_to_wide(host, address, sizeof_array(address)))
+			label = address;
+	}
+	if (uri)
+		done_uri(uri);
+	SetWindowText(address_button, label);
+}
+
+static void layout_address(int width)
+{
+	int right = header_buttons_start(width) - 2;
+	int start = header_title_width(width) + 2;
+
+	MoveWindow(address_button, start, 1, int_max(1, right - start), NAV_HEIGHT - 2, TRUE);
+	MoveWindow(address_entry, 1, 1, int_max(1, right - 1), NAV_HEIGHT - 2, TRUE);
+}
+
+static void switch_address(HWND window, int editing)
+{
+	RECT area;
+
+	address_editing = editing;
+	ShowWindow(editing ? address_button : address_entry, SW_HIDE);
+	ShowWindow(editing ? address_entry : address_button, SW_SHOWNA);
+	GetClientRect(window, &area);
+	area.right = header_buttons_start(area.right);
+	area.bottom = NAV_HEIGHT;
+	InvalidateRect(window, &area, FALSE);
+}
+
+static void edit_address(HWND window)
+{
+	if (!address_editing) {
+		WCHAR address[ADDRESS_CAPACITY + 1];
+
+		if (!ce_utf8_to_wide(current.url, address, sizeof_array(address)))
+			address[0] = 0;
 		SetWindowText(address_entry, address);
-	else
-		SetWindowText(address_entry, L"");
+		switch_address(window, 1);
+	}
+	SetFocus(address_entry);
+	SendMessage(address_entry, EM_SETSEL, 0, -1);
+}
+
+static void finish_address(HWND window)
+{
+	if (address_editing) {
+		if (GetFocus() == address_entry)
+			SetFocus(window);
+		switch_address(window, 0);
+	}
 }
 
 static void stop_image_request(void)
@@ -460,7 +535,7 @@ static void note_heap(void)
 	WCHAR message[80];
 
 	ce_heap_measure(&stats);
-	wsprintfW(message, L"peLinks heap: %lu live, %lu peak\r\n",
+	wsprintfW(message, L"pElinks heap: %lu live, %lu peak\r\n",
 		  (unsigned long)stats.used, (unsigned long)stats.peak);
 	OutputDebugString(message);
 }
@@ -944,10 +1019,14 @@ static void open_address(HWND window)
 		address[--length] = 0;
 	while (*start == L' ')
 		++start;
-	if (!*start)
+	if (!*start) {
+		if (address_editing)
+			SetFocus(address_entry);
 		return;
+	}
 
 	SetFocus(window);
+	finish_address(window);
 	if (*start == L'\\' || *start == L'/') {
 		if (file_url(start, url))
 			open_url(window, url, NAV_OPEN);
@@ -1063,7 +1142,7 @@ static void activity_tick(HWND window)
 	}
 	if (wake_gap && pending_request) {
 		cancel_request(window);
-		show_message(window, L"The connection stopped while peLinks was inactive.");
+		show_message(window, L"The connection stopped while pElinks was inactive.");
 	}
 	if (dial_waiting || dial_link.hanging_up || (pending_request && dial_link.connection)) {
 		DWORD error;
@@ -1441,14 +1520,16 @@ static void paint_page(HWND window)
 		RECT title_area;
 
 		FillRect(dc, &blank, background);
-		GetClientRect(window, &title_area);
-		title_area.left = 3;
-		title_area.right = header_title_width(title_area.right);
-		title_area.bottom = NAV_HEIGHT;
-		SetTextColor(dc, RGB(0, 0, 0));
-		SetBkColor(dc, RGB(255, 255, 255));
-		ExtTextOut(dc, title_area.left, int_max(1, (NAV_HEIGHT - cell_height) / 2),
-			   ETO_CLIPPED, &title_area, header_title, header_title_length, NULL);
+		if (!address_editing) {
+			GetClientRect(window, &title_area);
+			title_area.left = 3;
+			title_area.right = header_title_width(title_area.right);
+			title_area.bottom = NAV_HEIGHT;
+			SetTextColor(dc, RGB(0, 0, 0));
+			SetBkColor(dc, RGB(255, 255, 255));
+			ExtTextOut(dc, title_area.left, int_max(1, (NAV_HEIGHT - cell_height) / 2),
+				   ETO_CLIPPED, &title_area, header_title, header_title_length, NULL);
+		}
 	}
 
 	for (row = first_row; row < row_end; ++row) {
@@ -1502,9 +1583,11 @@ static void paint_page(HWND window)
 
 static int create_controls(HWND window)
 {
-	address_entry = CreateWindow(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
-				     0, 0, 0, 0, window, NULL, NULL, NULL);
-	go_button = CreateWindow(L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+	address_entry = CreateWindow(L"EDIT", L"", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL,
+				     0, 0, 0, 0, window, (HMENU)CONTROL_ADDRESS, NULL, NULL);
+	address_button = CreateWindow(L"BUTTON", L"Address...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+				      0, 0, 0, 0, window, (HMENU)COMMAND_ADDRESS, NULL, NULL);
+	go_button = CreateWindow(L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_NOTIFY,
 				  0, 0, 0, 0, window, (HMENU)COMMAND_GO, NULL, NULL);
 	file_button = CreateWindow(L"BUTTON", L"Open", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
 				   0, 0, 0, 0, window, (HMENU)COMMAND_FILE, NULL, NULL);
@@ -1514,7 +1597,7 @@ static int create_controls(HWND window)
 				     0, 0, 0, 0, window, (HMENU)COMMAND_BROWSE, NULL, NULL);
 	close_button = CreateWindow(L"BUTTON", L"X", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
 				    0, 0, 0, 0, window, (HMENU)COMMAND_CLOSE, NULL, NULL);
-	if (!address_entry || !go_button || !file_button ||
+	if (!address_entry || !address_button || !go_button || !file_button ||
 	    !connect_button || !browse_button || !close_button)
 		return 0;
 	SendMessage(address_entry, EM_LIMITTEXT, ADDRESS_CAPACITY, 0);
@@ -1524,15 +1607,14 @@ static int create_controls(HWND window)
 static void layout_header(int width)
 {
 	int buttons = int_min(TOOLBAR_BUTTONS_WIDTH, width / 2);
-	int title = header_title_width(width);
 	int close = int_min(CLOSE_WIDTH, width / 10);
-	int x = width - close - buttons - 2;
+	int x = header_buttons_start(width);
 	int go = buttons * 40 / TOOLBAR_BUTTONS_WIDTH;
 	int open = buttons * 52 / TOOLBAR_BUTTONS_WIDTH;
 	int connect = buttons * 68 / TOOLBAR_BUTTONS_WIDTH;
 	int height = NAV_HEIGHT - 2;
 
-	MoveWindow(address_entry, title + 2, 1, int_max(1, x - title - 4), height, TRUE);
+	layout_address(width);
 	MoveWindow(go_button, x, 1, int_max(1, go - 2), height, TRUE);
 	x += go;
 	MoveWindow(file_button, x, 1, int_max(1, open - 2), height, TRUE);
@@ -1583,6 +1665,16 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 
 		if (command == COMMAND_CLOSE)
 			return SendMessage(window, WM_CLOSE, 0, 0);
+		if (command == CONTROL_ADDRESS) {
+			if (HIWORD(wparam) == EN_KILLFOCUS)
+				PostMessage(window, FINISH_ADDRESS_EDIT, 0, 0);
+			return 0;
+		}
+		if (command == COMMAND_GO && HIWORD(wparam) != BN_CLICKED) {
+			if (HIWORD(wparam) == BN_KILLFOCUS)
+				PostMessage(window, FINISH_ADDRESS_EDIT, 0, 0);
+			return 0;
+		}
 		if (command == CONTROL_FORM_EDIT) {
 			if (form_entry && !form_entry_busy && HIWORD(wparam) == EN_KILLFOCUS)
 				PostMessage(window, FINISH_FORM_EDIT, 0, lparam);
@@ -1592,8 +1684,19 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			break;
 		if (!finish_form_edit(window, 1))
 			return 0;
+		if (command != COMMAND_GO && command != COMMAND_ADDRESS)
+			finish_address(window);
 		switch (command) {
-		case COMMAND_GO: open_address(window); return 0;
+		case COMMAND_ADDRESS: edit_address(window); return 0;
+		case COMMAND_GO:
+			if (address_editing)
+				open_address(window);
+			else if (*current.url) {
+				SetFocus(window);
+				open_url(window, current.url, NAV_OPEN);
+			} else
+				edit_address(window);
+			return 0;
 		case COMMAND_FILE: choose_file(window); return 0;
 		case COMMAND_CONNECT: network_menu(window); return 0;
 		case COMMAND_DISCONNECT: disconnect_profile(window); return 0;
@@ -1623,6 +1726,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case FINISH_FORM_EDIT:
 		if (form_entry && (HWND)lparam == form_entry && GetFocus() != form_entry)
 			finish_form_edit(window, 1);
+		return 0;
+	case FINISH_ADDRESS_EDIT:
+		if (GetFocus() != address_entry && GetFocus() != go_button)
+			finish_address(window);
 		return 0;
 	case WM_TIMER:
 		if (wparam == ACTIVITY_TIMER) {
@@ -1672,8 +1779,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		}
 		if (wparam == 'L' && GetKeyState(VK_CONTROL) < 0) {
-			SetFocus(address_entry);
-			SendMessage(address_entry, EM_SETSEL, 0, -1);
+			edit_address(window);
+			return 0;
+		}
+		if (wparam == VK_ESCAPE && address_editing) {
+			finish_address(window);
 			return 0;
 		}
 		if (wparam == VK_ESCAPE && !pending_request && !dial_waiting && images_pending()) {
@@ -1728,6 +1838,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		if (!finish_form_edit(window, 1))
 			return 0;
 		SetFocus(window);
+		finish_address(window);
 		if (page && HIWORD(lparam) >= NAV_HEIGHT) {
 			POINT pointer;
 			int link = ce_page_link_at(page, LOWORD(lparam) / cell_width,
@@ -1751,7 +1862,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		ce_ras_check(&dial_link, &error);
 		if (dial_link.owned && (dial_waiting ||
 		    (!dial_link.hanging_up && MessageBox(window, L"Disconnect from Remote Networking?",
-							 L"peLinks", MB_YESNO | MB_ICONQUESTION) == IDYES)))
+							 APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES)))
 			ce_ras_disconnect(&dial_link);
 		break;
 	}
@@ -1801,7 +1912,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	window_class.hInstance = instance;
 	window_class.hIcon = LoadIcon(instance, icon_resource);
 	window_class.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-	window_class.lpszClassName = L"peLinks";
+	window_class.lpszClassName = L"pElinks";
 	if (!RegisterClass(&window_class))
 		return 1;
 
@@ -1810,7 +1921,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		area.right = GetSystemMetrics(SM_CXSCREEN);
 		area.bottom = GetSystemMetrics(SM_CYSCREEN);
 	}
-	window = CreateWindowEx(WS_EX_NODRAG, window_class.lpszClassName, L"peLinks",
+	window = CreateWindowEx(WS_EX_NODRAG, window_class.lpszClassName, APP_NAME,
 				WS_BORDER | WS_SYSMENU | WS_CLIPCHILDREN,
 				area.left, area.top, area.right - area.left, area.bottom - area.top,
 				NULL, NULL, instance, NULL);
@@ -1842,7 +1953,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	}
 	UpdateWindow(window);
 	while ((result = GetMessage(&message, NULL, 0, 0)) > 0) {
-		int child = message.hwnd == address_entry || message.hwnd == go_button ||
+		int child = message.hwnd == address_entry || message.hwnd == address_button ||
+			message.hwnd == go_button ||
 			message.hwnd == file_button || message.hwnd == connect_button ||
 			message.hwnd == browse_button || message.hwnd == close_button;
 

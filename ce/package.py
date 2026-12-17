@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a portable peLinks ZIP for the HP 360LX."""
+"""Make a portable pElinks ZIP for the HP 360LX."""
 
 import argparse
 from datetime import date
@@ -45,21 +45,21 @@ def write_package(args):
     if not args.ca_source.strip() or len(args.ca_source.splitlines()) != 1:
         raise ValueError("Describe the public CA source on one line")
     original_pem = args.ca_pem.read_bytes()
-    with tempfile.TemporaryDirectory(prefix="pelinks-package-") as directory:
+    with tempfile.TemporaryDirectory(prefix="pElinks-package-") as directory:
         pem = Path(directory) / "roots.pem"
         pem.write_bytes(original_pem)
-        trust = Path(directory) / "pelinks.ca"
+        trust = Path(directory) / "pElinks.ca"
         make_bundle(trust, pem)
         trust_pack = trust.read_bytes()
     ca_notice = (
         f"Public CA source: {args.ca_source}\n"
         f"Source date: {args.ca_date.isoformat()}\n"
         f"PEM SHA-256: {hashlib.sha256(original_pem).hexdigest()}\n"
-        f"peLinks pack SHA-256: {hashlib.sha256(trust_pack).hexdigest()}\n"
+        f"pElinks pack SHA-256: {hashlib.sha256(trust_pack).hexdigest()}\n"
     )
     files = {
-        "peLinks.exe": executable,
-        "pelinks.ca": trust_pack,
+        "pElinks.exe": executable,
+        "pElinks.ca": trust_pack,
         "CA-SOURCE.txt": ca_notice,
         "INSTALL.md": (ROOT / "ce/INSTALL.md").read_bytes(),
         "tls_setup.py": (ROOT / "ce/tls_setup.py").read_bytes(),
@@ -79,7 +79,7 @@ def write_package(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new ZIP path")
-    parser.add_argument("--exe", type=Path, default=ROOT / "build/ce/peLinks.exe")
+    parser.add_argument("--exe", type=Path, default=ROOT / "build/ce/pElinks.exe")
     parser.add_argument("--ca-pem", type=Path, required=True)
     parser.add_argument("--ca-source", required=True, help="public CA bundle source or URL")
     parser.add_argument("--ca-date", type=date.fromisoformat, required=True,

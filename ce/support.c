@@ -43,7 +43,7 @@ const char *get_default_protocol(void)
 void elinks_error(const char *format, ...)
 {
 	(void)format;
-	OutputDebugString(L"peLinks: ELinks error\r\n");
+	OutputDebugString(L"pElinks: ELinks error\r\n");
 }
 
 char *expand_tilde(const char *path)

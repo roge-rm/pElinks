@@ -38,8 +38,8 @@ void ce_tls_adopt_install_seed(void)
 	int valid;
 	char prefix[sizeof(marker) - 1];
 
-	if (!path_near_executable(staged, L"pelinks.new") ||
-	    !path_near_executable(target, L"pelinks.seed"))
+	if (!path_near_executable(staged, L"pElinks.new") ||
+	    !path_near_executable(target, L"pElinks.seed"))
 		return;
 	file = CreateFile(staged, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (file == INVALID_HANDLE_VALUE)
@@ -62,7 +62,7 @@ void ce_tls_adopt_install_seed(void)
 
 void *ce_tls_open_seed(unsigned char seed[CE_TLS_SEED_SIZE])
 {
-	HANDLE file = open_near_executable(L"pelinks.seed", GENERIC_READ | GENERIC_WRITE, 0);
+	HANDLE file = open_near_executable(L"pElinks.seed", GENERIC_READ | GENERIC_WRITE, 0);
 
 	if (file == INVALID_HANDLE_VALUE)
 		return NULL;
@@ -85,7 +85,7 @@ int ce_tls_replace_seed(void *file, const unsigned char seed[CE_TLS_SEED_SIZE])
 
 void *ce_tls_open_bundle(void)
 {
-	HANDLE file = open_near_executable(L"pelinks.ca", GENERIC_READ, FILE_SHARE_READ);
+	HANDLE file = open_near_executable(L"pElinks.ca", GENERIC_READ, FILE_SHARE_READ);
 
 	return file == INVALID_HANDLE_VALUE ? NULL : file;
 }

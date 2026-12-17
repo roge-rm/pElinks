@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve local slow-link and memory fixtures for the peLinks Frond checks."""
+"""Serve local slow-link and memory fixtures for the pElinks Frond checks."""
 
 import argparse
 import gzip

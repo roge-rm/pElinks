@@ -23,7 +23,7 @@ ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/pa
 	util/memlist.c util/snprintf.c util/string.c util/time.c)
 ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
-NATIVE_OBJECTS = $(addprefix $(OUT)/,pelinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
+NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
 	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj browser_save.obj)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
 	ce/browser_cookie.c ce/browser_form.c ce/image_decode.c)
@@ -31,7 +31,7 @@ CONVERTER = ce/build-tools/c99to89.py
 
 .DEFAULT_GOAL := all
 .PHONY: all
-all: $(OUT)/peLinks.exe
+all: $(OUT)/pElinks.exe
 
 $(OUT):
 	mkdir -p $@
@@ -59,13 +59,13 @@ $(OUT)/%.lib: ce/%.def ce/Makefile | $(OUT)
 
 include ce/tls.mk
 
-$(OUT)/pelinks-icon.res: ce/icons/pelinks-16.png ce/icons/pelinks-32.png ce/icon_resource.py | $(OUT)
-	python3 ce/icon_resource.py $< ce/icons/pelinks-32.png $@
+$(OUT)/pElinks-icon.res: ce/icons/pElinks-16.png ce/icons/pElinks-32.png ce/icon_resource.py | $(OUT)
+	python3 ce/icon_resource.py $< ce/icons/pElinks-32.png $@
 
-$(OUT)/pelinks-icon.obj: $(OUT)/pelinks-icon.res
+$(OUT)/pElinks-icon.obj: $(OUT)/pElinks-icon.res
 	$(WINE) "$(CE_BIN)\CVTRES.EXE" /nologo /machine:SH3 /windowsce /out:"$(call win,$@)" "$(call win,$<)"
 
-$(OUT)/peLinks.exe: $(NATIVE_OBJECTS) $(CORE_OBJECTS) $(TLS_OBJECTS) $(OUT)/pelinks-icon.obj $(OUT)/coredll.lib $(OUT)/winsock.lib
+$(OUT)/pElinks.exe: $(NATIVE_OBJECTS) $(CORE_OBJECTS) $(TLS_OBJECTS) $(OUT)/pElinks-icon.obj $(OUT)/coredll.lib $(OUT)/winsock.lib
 	$(WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,2.00 /machine:SH3 \
 		/entry:WinMain /nodefaultlib /opt:ref /stack:0x20000 /out:"$(call win,$@)" \
 		$(foreach file,$^,"$(call win,$(file))")

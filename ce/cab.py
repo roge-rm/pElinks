@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a peLinks CAB kit or make a private first-install CAB from one."""
+"""Build a pElinks CAB kit or make a private first-install CAB from one."""
 
 import argparse
 import os
@@ -47,7 +47,7 @@ def read_folder(cab, offset, count, limit):
 
 def seed_template(cab, seed):
     if len(cab) < 44 or cab[:4] != TEMPLATE_MAGIC:
-        raise ValueError("Expected a peLinks first-install template")
+        raise ValueError("Expected a pElinks first-install template")
     size, = struct.unpack_from("<I", cab, 8)
     folders, _, flags = struct.unpack_from("<HHH", cab, 26)
     table_end = 36 + folders * 8
@@ -94,20 +94,20 @@ def personalize(args):
 
 def build_cab(directory, args, files, template):
     directory.mkdir()
-    for name in ("peLinks.exe", "pelinks.ca"):
+    for name in ("pElinks.exe", "pElinks.ca"):
         (directory / name).write_bytes(files[name])
-    inf = (HERE / "peLinks.inf").read_text(encoding="ascii")
+    inf = (HERE / "pElinks.inf").read_text(encoding="ascii")
     if template:
-        inf = inf.replace("pelinks.ca=1", "pelinks.ca=1\npelinks.new=1")
-        inf = inf.replace("pelinks.ca,,,0", "pelinks.ca,,,0\npelinks.new,,,0")
-        (directory / "pelinks.new").write_bytes(SEED_MARKER)
-    (directory / "peLinks.inf").write_bytes(inf.replace("\n", "\r\n").encode("ascii"))
+        inf = inf.replace("pElinks.ca=1", "pElinks.ca=1\npElinks.new=1")
+        inf = inf.replace("pElinks.ca,,,0", "pElinks.ca,,,0\npElinks.new,,,0")
+        (directory / "pElinks.new").write_bytes(SEED_MARKER)
+    (directory / "pElinks.inf").write_bytes(inf.replace("\n", "\r\n").encode("ascii"))
 
     env = {**os.environ, "WINEPREFIX": str(args.wine_prefix), "WINEDEBUG": "-all"}
-    result = subprocess.run(["wine", args.cabwiz, "peLinks.inf", "/err", "cabwiz.log"],
+    result = subprocess.run(["wine", args.cabwiz, "pElinks.inf", "/err", "cabwiz.log"],
                             cwd=directory, env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, check=False)
-    output = directory / "peLinks.CAB"
+    output = directory / "pElinks.CAB"
     if result.returncode or not output.is_file():
         log = directory / "cabwiz.log"
         details = log.read_bytes() if log.exists() else result.stdout
@@ -125,16 +125,16 @@ def build(args):
     from package import check_executable
 
     with ZipFile(args.portable) as portable:
-        files = {name: portable.read(name) for name in ("peLinks.exe", "pelinks.ca")}
-        check_executable(files["peLinks.exe"])
-        if not files["pelinks.ca"].startswith(b"PLCA0002"):
-            raise ValueError("Expected a peLinks public CA bundle")
+        files = {name: portable.read(name) for name in ("pElinks.exe", "pElinks.ca")}
+        check_executable(files["pElinks.exe"])
+        if not files["pElinks.ca"].startswith(b"PLCA0002"):
+            raise ValueError("Expected a pElinks public CA bundle")
         with tempfile.TemporaryDirectory(prefix="cab-", dir=args.output.resolve().parent) as path:
             regular = build_cab(Path(path) / "regular", args, files, False)
             template = build_cab(Path(path) / "template", args, files, True)
         with ZipFile(args.output, "x", compression=ZIP_DEFLATED) as kit:
-            kit.writestr("peLinks.cab", regular)
-            kit.writestr("peLinks.template", template)
+            kit.writestr("pElinks.cab", regular)
+            kit.writestr("pElinks.template", template)
             kit.write(__file__, "make-cab.py")
             kit.write(HERE / "CAB-INSTALL.md", "INSTALL.md")
             for name in portable.namelist():
@@ -153,7 +153,7 @@ def main():
     make_kit.set_defaults(run=build)
     private = commands.add_parser("personalize", help="generate a CAB with a seed for one device")
     private.add_argument("output", type=Path)
-    private.add_argument("--template", type=Path, default=HERE / "peLinks.template")
+    private.add_argument("--template", type=Path, default=HERE / "pElinks.template")
     private.set_defaults(run=personalize)
     args = parser.parse_args()
     try:
