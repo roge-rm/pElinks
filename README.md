@@ -13,28 +13,25 @@ is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0
 
 ## Install on the HP 360LX
 
-1. Download the portable 360LX ZIP from [GitHub Releases](https://github.com/roge-rm/pElinks/releases)
-   and extract it on your computer.
-2. For HTTPS, open a terminal in the extracted folder and run this command
-   with Python 3. Generate a separate seed for each device and keep it private.
+1. Download the 360LX ZIP and extract it on your computer. [GitHub Releases](https://github.com/roge-rm/pElinks/releases)
+2. In the extracted folder, run this with Python 3 to make your install CAB.
 
    ```sh
-   python3 tls_setup.py seed pElinks.seed
+   python3 make-cab.py personalize pElinks-private.cab
    ```
 
-3. Copy `pElinks.exe` to a writable CompactFlash card. For HTTPS, put the
-   included `pElinks.ca` and your new `pElinks.seed` in the same folder.
-4. Insert the card into the 360LX and open `pElinks.exe` from My Handheld PC.
-   Before opening an HTTPS page, check the device’s date, time and time zone.
+3. Copy `pElinks-private.cab` to the 360LX and open it. Accept the install
+   folder, then open pElinks from Start > Programs. Set the date, time
+   and time zone before browsing over HTTPS.
 
-To update, close pElinks and replace `pElinks.exe` and `pElinks.ca`.
-Keep your existing `pElinks.seed`.
+Make a separate private CAB for each device and delete it after installing.
+To update a CAB install, close pElinks and install the included `pElinks.cab`
+in the same folder. Your HTTPS seed and bookmarks stay in place.
+See the [CAB install guide](ce/CAB-INSTALL.md) for Start > Run and removal.
 
-If you have the CAB kit, see the [CAB install guide](ce/CAB-INSTALL.md)
-for an install with a Start menu shortcut.
-
-For infrared PPP and other connection options, see the
-[CompactFlash and connection guide](ce/INSTALL.md).
+To run straight from CompactFlash, use the files in the ZIP’s `portable` folder.
+See the [CompactFlash and connection guide](ce/INSTALL.md) for that setup
+and for getting online over infrared PPP.
 
 ## Use it
 

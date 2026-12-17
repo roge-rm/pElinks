@@ -1,10 +1,10 @@
 # Install pElinks from a CAB
 
-This kit is for the HP 360LX with Windows CE 2.0 on SH3.
+This ZIP is for the HP 360LX with Windows CE 2.0 on SH3.
 
 ## First install
 
-1. Extract the kit on your computer. In that folder, run this with Python 3.
+1. Extract the ZIP on your computer. In that folder, run this with Python 3.
 
    ```sh
    python3 make-cab.py personalize pElinks-private.cab
@@ -22,6 +22,11 @@ folder on first launch.
 
 ## Update or remove
 
-Close pElinks and install `pElinks.cab` in the same folder to update.
-The update preserves the seed and bookmarks. To remove the application,
-use Remove Programs in Control Panel.
+Close pElinks and open the included `pElinks.cab` on the 360LX. Confirm
+reinstall and select the same folder. Choose Yes To All if asked to
+replace files. The update preserves the seed and bookmarks.
+
+To remove pElinks, use Remove Programs in Control Panel.
+
+If your ZIP includes a `portable` folder, its `INSTALL.md` explains how
+to run pElinks from CompactFlash.

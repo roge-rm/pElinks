@@ -129,6 +129,10 @@ def build(args):
         check_executable(files["pElinks.exe"])
         if not files["pElinks.ca"].startswith(b"PLCA0002"):
             raise ValueError("Expected a pElinks public CA bundle")
+        portable_files = {}
+        if args.include_portable:
+            portable_files = {**files, "tls_setup.py": portable.read("tls_setup.py"),
+                              "INSTALL.md": portable.read("INSTALL.md")}
         with tempfile.TemporaryDirectory(prefix="cab-", dir=args.output.resolve().parent) as path:
             regular = build_cab(Path(path) / "regular", args, files, False)
             template = build_cab(Path(path) / "template", args, files, True)
@@ -137,6 +141,8 @@ def build(args):
             kit.writestr("pElinks.template", template)
             kit.write(__file__, "make-cab.py")
             kit.write(HERE / "CAB-INSTALL.md", "INSTALL.md")
+            for name, content in portable_files.items():
+                kit.writestr("portable/" + name, content)
             for name in portable.namelist():
                 if name.startswith("notices/") or name == "CA-SOURCE.txt":
                     kit.writestr(name, portable.read(name))
@@ -148,6 +154,8 @@ def main():
     make_kit = commands.add_parser("build", help="build a kit from a portable ZIP with CabWiz")
     make_kit.add_argument("portable", type=Path)
     make_kit.add_argument("output", type=Path)
+    make_kit.add_argument("--include-portable", action="store_true",
+                          help="include the files for running from CompactFlash")
     make_kit.add_argument("--wine-prefix", type=Path, default=Path.home() / ".wine-evc3")
     make_kit.add_argument("--cabwiz", default=r"C:\evc3\cd2\HPC30SDK\APPINST\BIN\CABWIZ.EXE")
     make_kit.set_defaults(run=build)

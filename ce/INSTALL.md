@@ -2,7 +2,8 @@
 
 ## Run from CompactFlash
 
-1. Extract the ZIP on your computer. In the extracted folder, run
+1. Extract the ZIP on your computer. Run this in the folder that contains
+   `pElinks.exe`.
 
    ```sh
    python3 tls_setup.py seed pElinks.seed
@@ -24,7 +25,7 @@ copy it over the old `pElinks.ca`.
 python3 tls_setup.py bundle pElinks.ca --pem public-roots.pem
 ```
 
-`CA-SOURCE.txt` records the source and date of the roots included in the ZIP.
+`CA-SOURCE.txt` in the ZIP records the source and date of the included roots.
 If the seed is lost, generate a new one with the same command. Keep the
 card writable so pElinks can refresh it.
 
