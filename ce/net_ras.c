@@ -13,6 +13,7 @@ static void reset_link(struct ce_ras_link *link)
 	link->connection = NULL;
 	link->hanging_up = 0;
 	link->owned = 0;
+	link->progress = RASCS_OpenPort;
 }
 
 DWORD ce_ras_profiles(RASENTRYNAME **entries, DWORD *count)
@@ -144,6 +145,7 @@ enum ce_ras_state ce_ras_check(struct ce_ras_link *link, DWORD *error)
 			ce_ras_disconnect(link);
 		return CE_RAS_FAILED;
 	}
+	link->progress = status.rasconnstate;
 	return status.rasconnstate == RASCS_Connected ? CE_RAS_CONNECTED : CE_RAS_DIALLING;
 }
 

@@ -8,6 +8,7 @@ struct ce_ras_link {
 	HRASCONN connection;
 	int owned;
 	int hanging_up;
+	RASCONNSTATE progress;
 };
 
 enum ce_ras_state {
