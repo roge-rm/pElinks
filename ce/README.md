@@ -53,6 +53,19 @@ on the next page.
 
 The [installation guide](INSTALL.md) covers CompactFlash and network setup.
 
+## Build the CAB kit
+
+Build the portable ZIP with `ce/package.py`, then run CabWiz through Wine
+to make the CAB kit.
+
+```sh
+python3 ce/cab.py build build/ce/peLinks-portable.zip build/ce/peLinks-CAB.zip
+```
+
+Pass `--wine-prefix` and `--cabwiz` if your SDK is in a different folder.
+The kit includes the regular CAB and a Python helper for making a private
+first-install CAB. See the [CAB instructions](CAB-INSTALL.md).
+
 ## HTTPS files
 
 Close peLinks before adding or updating its trust file. On your host, run

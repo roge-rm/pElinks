@@ -1,24 +1,63 @@
 #include <windows.h>
+#include <string.h>
 
 #include "tls_platform.h"
 
-static HANDLE open_near_executable(const WCHAR *name, DWORD access, DWORD sharing)
+static int path_near_executable(WCHAR path[MAX_PATH], const WCHAR *name)
 {
-	WCHAR path[MAX_PATH];
 	DWORD length = GetModuleFileName(NULL, path, MAX_PATH);
 	DWORD index;
 
 	if (!length || length >= MAX_PATH)
-		return INVALID_HANDLE_VALUE;
+		return 0;
 	while (length && path[length - 1] != L'\\')
 		--length;
 	for (index = 0; name[index]; ++index) {
 		if (length + index >= MAX_PATH - 1)
-			return INVALID_HANDLE_VALUE;
+			return 0;
 		path[length + index] = name[index];
 	}
 	path[length + index] = 0;
+	return 1;
+}
+
+static HANDLE open_near_executable(const WCHAR *name, DWORD access, DWORD sharing)
+{
+	WCHAR path[MAX_PATH];
+
+	if (!path_near_executable(path, name))
+		return INVALID_HANDLE_VALUE;
 	return CreateFile(path, access, sharing, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+void ce_tls_adopt_install_seed(void)
+{
+	static const char marker[] = "PELINKS-SEED-TEMPLATE";
+	WCHAR staged[MAX_PATH], target[MAX_PATH];
+	HANDLE file;
+	int valid;
+	char prefix[sizeof(marker) - 1];
+
+	if (!path_near_executable(staged, L"pelinks.new") ||
+	    !path_near_executable(target, L"pelinks.seed"))
+		return;
+	file = CreateFile(staged, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return;
+	valid = ce_tls_file_size(file) == CE_TLS_SEED_SIZE &&
+		ce_tls_read_file(file, prefix, sizeof(prefix)) &&
+		memcmp(prefix, marker, sizeof(prefix));
+	CloseHandle(file);
+	/* Keep the live seed outside the CAB's list of installed files. */
+	if (!valid || MoveFile(staged, target))
+		return;
+	file = CreateFile(target, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return;
+	valid = ce_tls_file_size(file) == CE_TLS_SEED_SIZE;
+	CloseHandle(file);
+	if (valid)
+		DeleteFile(staged);
 }
 
 void *ce_tls_open_seed(unsigned char seed[CE_TLS_SEED_SIZE])

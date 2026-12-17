@@ -30,6 +30,9 @@ is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0
 To update, close peLinks and replace `peLinks.exe` and `pelinks.ca`.
 Keep your existing `pelinks.seed`.
 
+If you have the CAB kit, see the [CAB install guide](ce/CAB-INSTALL.md)
+for an install with a Start menu shortcut.
+
 For infrared PPP and other connection options, see the
 [CompactFlash and connection guide](ce/INSTALL.md).
 

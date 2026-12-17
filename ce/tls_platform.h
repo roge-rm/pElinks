@@ -4,6 +4,7 @@
 #define CE_TLS_SEED_SIZE 48
 #define CE_TLS_BUNDLE_SIZE_MAX (512UL * 1024)
 
+void ce_tls_adopt_install_seed(void);
 void *ce_tls_open_seed(unsigned char seed[CE_TLS_SEED_SIZE]);
 int ce_tls_replace_seed(void *file, const unsigned char seed[CE_TLS_SEED_SIZE]);
 void *ce_tls_open_bundle(void);

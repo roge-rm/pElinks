@@ -27,6 +27,7 @@
 #include "image_decode.h"
 #include "net_ras.h"
 #include "tls.h"
+#include "tls_platform.h"
 
 #include "utf.h"
 
@@ -52,8 +53,11 @@
 #define COMMAND_RECONNECT 113
 #define COMMAND_IMAGES 114
 #define CONTROL_FORM_EDIT 115
+#define COMMAND_CLOSE 116
 #define COMMAND_PROFILE 200
 #define TOOLBAR_BUTTONS_WIDTH 228
+#define TITLE_WIDTH 128
+#define CLOSE_WIDTH 22
 #define FINISH_FORM_EDIT (WM_APP + 1)
 #define FORM_TEXT_LIMIT 341
 
@@ -84,11 +88,14 @@ static int rows = 16;
 static int cell_width = 8;
 static int cell_height = 12;
 static HFONT font;
+static WCHAR header_title[128] = L"peLinks";
+static int header_title_length = 7;
 static HWND address_entry;
 static HWND go_button;
 static HWND connect_button;
 static HWND file_button;
 static HWND browse_button;
+static HWND close_button;
 static HWND form_entry;
 static int form_entry_link;
 static int form_entry_busy;
@@ -222,15 +229,34 @@ static char *read_file(const WCHAR *path, DWORD *length, DWORD limit)
 	return source;
 }
 
+static int header_title_width(int width)
+{
+	return int_min(TITLE_WIDTH, width / 5);
+}
+
+static void display_title(HWND window, const WCHAR *title)
+{
+	RECT area;
+
+	for (header_title_length = 0; header_title_length < sizeof_array(header_title) &&
+	     title[header_title_length]; ++header_title_length)
+		header_title[header_title_length] = title[header_title_length];
+	SetWindowText(window, title);
+	GetClientRect(window, &area);
+	area.right = header_title_width(area.right);
+	area.bottom = NAV_HEIGHT;
+	InvalidateRect(window, &area, FALSE);
+}
+
 static void set_title(HWND window)
 {
 	WCHAR title[128];
 	const char *text = page ? ce_page_title(page) : NULL;
 
 	if (text && ce_utf8_to_wide(text, title, sizeof_array(title)))
-		SetWindowText(window, title);
+		display_title(window, title);
 	else
-		SetWindowText(window, L"peLinks");
+		display_title(window, L"peLinks");
 }
 
 static int scroll_limit(void)
@@ -458,7 +484,7 @@ static int display_page(HWND window, const char *url, char *header, char *source
 		show_message(window, L"Not enough memory to display the page.");
 		return 0;
 	}
-	SetWindowText(window, L"Rendering page");
+	display_title(window, L"Rendering page");
 	replacement = ce_render_page(stable_url, header, source, length, columns, rows, show_images);
 	failure = ce_heap_end_render();
 	if (!replacement || failure != CE_RENDER_OK) {
@@ -707,7 +733,7 @@ static void step_request(HWND window, unsigned long now)
 			last_stage = stage;
 			last_received = received;
 			wsprintfW(status, L"Receiving %lu bytes", received);
-			SetWindowText(window, status);
+			display_title(window, status);
 		}
 	} else if (stage != last_stage) {
 		static const WCHAR *status[] = {
@@ -716,7 +742,7 @@ static void step_request(HWND window, unsigned long now)
 		};
 
 		last_stage = stage;
-		SetWindowText(window, status[stage]);
+		display_title(window, status[stage]);
 	}
 }
 
@@ -946,7 +972,6 @@ static void network_menu(HWND window)
 	DWORD count = 0;
 	DWORD index;
 	POINT point;
-	RECT client;
 	DWORD error;
 
 	ce_ras_check(&dial_link, &error);
@@ -973,10 +998,9 @@ static void network_menu(HWND window)
 	free(network_profiles);
 	network_profiles = entries;
 	network_profile_count = count;
-	GetClientRect(window, &client);
-	point.x = int_max(0, client.right - 160);
-	point.y = NAV_HEIGHT;
-	ClientToScreen(window, &point);
+	point.x = 0;
+	point.y = NAV_HEIGHT - 1;
+	ClientToScreen(connect_button, &point);
 	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
 	DestroyMenu(menu);
 	SetFocus(window);
@@ -1002,7 +1026,7 @@ static void dial_profile(HWND window, const WCHAR *profile)
 		selected_profile[index] = 0;
 		dial_started = GetTickCount();
 		dial_waiting = 1;
-		SetWindowText(window, L"Dialling");
+		display_title(window, L"Dialling");
 	}
 }
 
@@ -1312,7 +1336,6 @@ static void toggle_images(HWND window)
 static void browse_menu(HWND window)
 {
 	HMENU menu = CreatePopupMenu();
-	RECT client;
 	POINT point;
 
 	if (!menu)
@@ -1328,11 +1351,10 @@ static void browse_menu(HWND window)
 	AppendMenu(menu, displayed_request ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
 	AppendMenu(menu, (pending_request ? MF_GRAYED : MF_STRING) |
 		   (show_images ? MF_CHECKED : MF_UNCHECKED), COMMAND_IMAGES, L"Show Images");
-	GetClientRect(window, &client);
-	point.x = int_max(0, client.right - TOOLBAR_BUTTONS_WIDTH);
-	point.y = NAV_HEIGHT;
-	ClientToScreen(window, &point);
-	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
+	point.x = 0;
+	point.y = NAV_HEIGHT - 1;
+	ClientToScreen(close_button, &point);
+	TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
 	DestroyMenu(menu);
 	SetFocus(window);
 }
@@ -1415,8 +1437,19 @@ static void paint_page(HWND window)
 	int row;
 
 	blank.bottom = int_min(dirty.bottom, NAV_HEIGHT);
-	if (blank.top < blank.bottom)
+	if (blank.top < blank.bottom) {
+		RECT title_area;
+
 		FillRect(dc, &blank, background);
+		GetClientRect(window, &title_area);
+		title_area.left = 3;
+		title_area.right = header_title_width(title_area.right);
+		title_area.bottom = NAV_HEIGHT;
+		SetTextColor(dc, RGB(0, 0, 0));
+		SetBkColor(dc, RGB(255, 255, 255));
+		ExtTextOut(dc, title_area.left, int_max(1, (NAV_HEIGHT - cell_height) / 2),
+			   ETO_CLIPPED, &title_area, header_title, header_title_length, NULL);
+	}
 
 	for (row = first_row; row < row_end; ++row) {
 		unsigned int length = 0;
@@ -1479,10 +1512,35 @@ static int create_controls(HWND window)
 				      0, 0, 0, 0, window, (HMENU)COMMAND_CONNECT, NULL, NULL);
 	browse_button = CreateWindow(L"BUTTON", L"Browse", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
 				     0, 0, 0, 0, window, (HMENU)COMMAND_BROWSE, NULL, NULL);
-	if (!address_entry || !go_button || !file_button || !connect_button || !browse_button)
+	close_button = CreateWindow(L"BUTTON", L"X", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+				    0, 0, 0, 0, window, (HMENU)COMMAND_CLOSE, NULL, NULL);
+	if (!address_entry || !go_button || !file_button ||
+	    !connect_button || !browse_button || !close_button)
 		return 0;
 	SendMessage(address_entry, EM_LIMITTEXT, ADDRESS_CAPACITY, 0);
 	return 1;
+}
+
+static void layout_header(int width)
+{
+	int buttons = int_min(TOOLBAR_BUTTONS_WIDTH, width / 2);
+	int title = header_title_width(width);
+	int close = int_min(CLOSE_WIDTH, width / 10);
+	int x = width - close - buttons - 2;
+	int go = buttons * 40 / TOOLBAR_BUTTONS_WIDTH;
+	int open = buttons * 52 / TOOLBAR_BUTTONS_WIDTH;
+	int connect = buttons * 68 / TOOLBAR_BUTTONS_WIDTH;
+	int height = NAV_HEIGHT - 2;
+
+	MoveWindow(address_entry, title + 2, 1, int_max(1, x - title - 4), height, TRUE);
+	MoveWindow(go_button, x, 1, int_max(1, go - 2), height, TRUE);
+	x += go;
+	MoveWindow(file_button, x, 1, int_max(1, open - 2), height, TRUE);
+	x += open;
+	MoveWindow(connect_button, x, 1, int_max(1, connect - 2), height, TRUE);
+	x += connect;
+	MoveWindow(browse_button, x, 1, int_max(1, width - close - x - 4), height, TRUE);
+	MoveWindow(close_button, width - close - 1, 1, int_max(1, close), height, TRUE);
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message,
@@ -1505,15 +1563,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	}
 	case WM_SIZE: {
 		int width = LOWORD(lparam);
-		int buttons = int_max(0, width - TOOLBAR_BUTTONS_WIDTH);
 		int new_width = int_max(10, width / cell_width);
 		int saved = finish_form_edit(window, 1);
 
-		MoveWindow(address_entry, 1, 1, int_max(1, buttons - 2), NAV_HEIGHT - 2, TRUE);
-		MoveWindow(go_button, buttons, 1, 38, NAV_HEIGHT - 2, TRUE);
-		MoveWindow(file_button, buttons + 40, 1, 50, NAV_HEIGHT - 2, TRUE);
-		MoveWindow(connect_button, buttons + 92, 1, 66, NAV_HEIGHT - 2, TRUE);
-		MoveWindow(browse_button, buttons + 160, 1, 66, NAV_HEIGHT - 2, TRUE);
+		layout_header(width);
 		rows = int_max(1, ((int)HIWORD(lparam) - NAV_HEIGHT) / cell_height);
 		if (new_width != columns) {
 			columns = new_width;
@@ -1528,6 +1581,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_COMMAND: {
 		unsigned int command = LOWORD(wparam);
 
+		if (command == COMMAND_CLOSE)
+			return SendMessage(window, WM_CLOSE, 0, 0);
 		if (command == CONTROL_FORM_EDIT) {
 			if (form_entry && !form_entry_busy && HIWORD(wparam) == EN_KILLFOCUS)
 				PostMessage(window, FINISH_FORM_EDIT, 0, lparam);
@@ -1732,6 +1787,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	(void)previous;
 	(void)show;
 	ce_heap_init();
+	ce_tls_adopt_install_seed();
 	browser_instance = instance;
 	library = ce_library_open();
 	layout.lfHeight = -12;
@@ -1754,9 +1810,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		area.right = GetSystemMetrics(SM_CXSCREEN);
 		area.bottom = GetSystemMetrics(SM_CYSCREEN);
 	}
-	window = CreateWindow(window_class.lpszClassName, L"peLinks", WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
-			      area.left, area.top, area.right - area.left, area.bottom - area.top,
-			      NULL, NULL, instance, NULL);
+	window = CreateWindowEx(WS_EX_NODRAG, window_class.lpszClassName, L"peLinks",
+				WS_BORDER | WS_SYSMENU | WS_CLIPCHILDREN,
+				area.left, area.top, area.right - area.left, area.bottom - area.top,
+				NULL, NULL, instance, NULL);
 	if (!window)
 		return 1;
 	small_icon = (HICON)LoadImage(instance, icon_resource, IMAGE_ICON, 16, 16, 0);
@@ -1787,7 +1844,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	while ((result = GetMessage(&message, NULL, 0, 0)) > 0) {
 		int child = message.hwnd == address_entry || message.hwnd == go_button ||
 			message.hwnd == file_button || message.hwnd == connect_button ||
-			message.hwnd == browse_button;
+			message.hwnd == browse_button || message.hwnd == close_button;
 
 		if (form_entry && message.hwnd == form_entry && message.message == WM_KEYDOWN) {
 			const struct el_form_control *control = ce_page_form_control(page, form_entry_link);
