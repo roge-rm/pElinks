@@ -11,9 +11,29 @@ Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
 The [Wikipedia article text](https://en.wikipedia.org/wiki/HP_300LX#360LX)
 is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
-## Use it
+## Install on the HP 360LX
 
-Download the portable ZIP from [GitHub Releases](https://github.com/roge-rm/peLinks/releases).
+1. Download the portable 360LX ZIP from [GitHub Releases](https://github.com/roge-rm/peLinks/releases)
+   and extract it on your computer.
+2. For HTTPS, open a terminal in the extracted folder and run this command
+   with Python 3. Generate a separate seed for each device and keep it private.
+
+   ```sh
+   python3 tls_setup.py seed pelinks.seed
+   ```
+
+3. Copy `peLinks.exe` to a writable CompactFlash card. For HTTPS, put the
+   included `pelinks.ca` and your new `pelinks.seed` in the same folder.
+4. Insert the card into the 360LX and open `peLinks.exe` from My Handheld PC.
+   Before opening an HTTPS page, check the device’s date, time and time zone.
+
+To update, close peLinks and replace `peLinks.exe` and `pelinks.ca`.
+Keep your existing `pelinks.seed`.
+
+For infrared PPP and other connection options, see the
+[CompactFlash and connection guide](ce/INSTALL.md).
+
+## Use it
 
 - Choose **Open** to open a local HTML file.
 - Press Ctrl+L to enter a web address. Press Enter to load it.
@@ -24,9 +44,7 @@ Download the portable ZIP from [GitHub Releases](https://github.com/roge-rm/peLi
 - Choose **Browse** for history, bookmarks, Find, **Save Page** and **Show Images**.
 - Press Escape to stop loading.
 
-HTTPS uses TLS 1.2 and 1.3 on the 360LX. Set the device clock before
-browsing over HTTPS. The [CompactFlash and connection guide](ce/INSTALL.md)
-covers copying the browser to the card and setting up HTTPS and infrared PPP.
+HTTPS uses TLS 1.2 and 1.3 on the 360LX.
 
 peLinks is a text browser for local HTML and sites that serve HTML
 directly. The CE build leaves out JavaScript. Turn on **Show Images**
