@@ -22,5 +22,8 @@ void ce_history_update(struct ce_history *history, const struct ce_location *loc
 /* A nonnegative index visits an existing entry; -1 adds a new visit. */
 void ce_history_visit(struct ce_history *history, const struct ce_location *location, int index);
 const struct ce_location *ce_history_at(const struct ce_history *history, int index);
+void ce_history_record(struct ce_history *history, const struct ce_location *location);
+void ce_history_load(struct ce_history *history);
+int ce_history_save(const struct ce_history *history);
 
 #endif

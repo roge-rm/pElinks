@@ -6,6 +6,7 @@ struct el_box;
 struct screen_char;
 struct el_form_control;
 struct ce_form_submission;
+struct ce_stylesheets;
 
 #define CE_PAGE_IMAGE_LIMIT 6
 
@@ -16,7 +17,8 @@ struct ce_inline_image {
 };
 
 struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length,
-			       int width, int height, int show_images);
+			       int width, int height, int show_images, int use_css,
+			       struct ce_stylesheets *stylesheets);
 void ce_close_page(struct ce_page *page);
 int ce_page_image_count(const struct ce_page *page);
 const struct ce_inline_image *ce_page_image(const struct ce_page *page, int index);

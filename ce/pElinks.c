@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "elinks.h"
+#include "alternate.h"
 #include "document/forms.h"
 #include "protocol/header.h"
 #include "protocol/uri.h"
@@ -17,8 +18,11 @@
 #include "browser_find.h"
 #include "browser_form.h"
 #include "browser_history.h"
+#include "browser_state.h"
+#include "browser_styles.h"
 #include "browser_memory.h"
 #include "browser_save.h"
+#include "browser_xbel.h"
 #include "compat/stdlib_extra.h"
 #include "util/box.h"
 
@@ -58,7 +62,21 @@
 #define COMMAND_CLOSE 116
 #define CONTROL_ADDRESS 117
 #define COMMAND_ADDRESS 118
+#define COMMAND_PROXY 119
+#define COMMAND_SAVE_HISTORY 120
+#define COMMAND_KEEP_COOKIES 121
+#define COMMAND_CLEAR_HISTORY 122
+#define COMMAND_CLEAR_COOKIES 123
+#define COMMAND_TAB_NEW 124
+#define COMMAND_TAB_SWITCH 125
+#define COMMAND_TAB_CLOSE 126
+#define COMMAND_CSS 127
+#define COMMAND_EXTERNAL_CSS 128
+#define COMMAND_IMPORT_BOOKMARKS 129
+#define COMMAND_EXPORT_BOOKMARKS 130
+#define COMMAND_CLEAR_GEMINI 131
 #define COMMAND_PROFILE 200
+#define TAB_LIMIT 3
 #define TOOLBAR_BUTTONS_WIDTH 228
 #define COMPACT_ADDRESS_WIDTH 130
 #define CLOSE_WIDTH 22
@@ -77,8 +95,13 @@ static int page_images_enabled;
 static int next_image;
 static HBITMAP image_bitmaps[CE_PAGE_IMAGE_LIMIT];
 static struct ce_http_request *image_request;
+static struct ce_stylesheets *stylesheets;
+static int stylesheets_changed;
+static unsigned int style_revision;
+static unsigned int page_style_revision;
 static struct ce_location current;
 static struct ce_history history;
+static struct ce_history recent_history;
 static struct ce_library *library;
 static struct ce_cookie_jar *cookies;
 static HINSTANCE browser_instance;
@@ -88,6 +111,7 @@ static int has_match;
 static int page_modal_depth;
 static int deferred_relayout;
 static int deferred_memory_release;
+static int deferred_close;
 static int columns = 72;
 static int rows = 16;
 static int cell_width = 8;
@@ -108,6 +132,11 @@ static int form_entry_link;
 static int form_entry_busy;
 static struct ce_http_request *pending_request;
 static struct ce_http_request *displayed_request;
+static struct ce_alternate_request *alternate_pending;
+static struct ce_alternate_request *alternate_displayed;
+static int alternate_private;
+static struct ce_download download;
+static int download_prompted;
 static int pending_navigation;
 static enum ce_http_stage last_stage;
 static DWORD securing_started;
@@ -118,6 +147,33 @@ static time_t last_activity_time;
 static struct ce_ras_link dial_link;
 static RASENTRYNAME *network_profiles;
 static DWORD network_profile_count;
+
+static struct {
+	unsigned int save_history;
+	unsigned int keep_cookies;
+	unsigned int css;
+	unsigned int external_css;
+	char proxy[260];
+} settings;
+
+struct browser_tab {
+	struct ce_page *page;
+	struct ce_http_request *response;
+	struct ce_alternate_request *alternate;
+	struct ce_stylesheets *stylesheets;
+	struct ce_location location;
+	struct ce_history history;
+	HBITMAP bitmaps[CE_PAGE_IMAGE_LIMIT];
+	int next_image;
+	int page_images_enabled;
+	int stylesheets_changed;
+	unsigned int page_style_revision;
+};
+
+/* The visible tab is held by the window globals. Its slot is empty. */
+static struct browser_tab tabs[TAB_LIMIT];
+static int tab_count = 1;
+static int active_tab;
 
 int errline;
 const char *errfile;
@@ -133,6 +189,34 @@ static void show_message(HWND window, const wchar_t *message)
 {
 	MessageBox(window, message, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
 	SetFocus(window);
+}
+
+static void clear_private(void *data, size_t size)
+{
+	volatile unsigned char *bytes = data;
+
+	while (size--)
+		*bytes++ = 0;
+}
+
+static int loading_page(void)
+{
+	return pending_request || alternate_pending;
+}
+
+static const struct ce_http_response *displayed_response(void)
+{
+	if (displayed_request)
+		return ce_http_response(displayed_request);
+	return alternate_displayed ? ce_alternate_response(alternate_displayed) : NULL;
+}
+
+static void clear_displayed_response(void)
+{
+	ce_http_close(displayed_request);
+	displayed_request = NULL;
+	ce_alternate_close(alternate_displayed);
+	alternate_displayed = NULL;
 }
 
 static int hex_digit(int value)
@@ -491,6 +575,11 @@ static int images_pending(void)
 	return show_images && page_images_enabled && next_image < ce_page_image_count(page);
 }
 
+static int styles_pending(void)
+{
+	return settings.css && settings.external_css && ce_stylesheets_pending(stylesheets);
+}
+
 static void display_image(HWND window, const struct ce_inline_image *image,
 			  const char *source, unsigned int length)
 {
@@ -562,6 +651,7 @@ static int display_page(HWND window, const char *url, char *header, char *source
 			unsigned int length, int navigation)
 {
 	struct ce_page *replacement;
+	struct ce_stylesheets *next_stylesheets = NULL;
 	char stable_url[URL_CAPACITY];
 	enum ce_render_failure failure;
 
@@ -578,12 +668,18 @@ static int display_page(HWND window, const char *url, char *header, char *source
 		return 0;
 	}
 	display_title(window, L"Rendering page");
-	replacement = ce_render_page(stable_url, header, source, length, columns, rows, show_images);
+	if (settings.css && settings.external_css)
+		next_stylesheets = navigation == NAV_RELAYOUT && stylesheets ? stylesheets :
+			ce_stylesheets_create(stable_url);
+	replacement = ce_render_page(stable_url, header, source, length, columns, rows, show_images,
+				     settings.css, next_stylesheets);
 	failure = ce_heap_end_render();
 	if (!replacement || failure != CE_RENDER_OK) {
 		const WCHAR *message;
 
 		ce_close_page(replacement);
+		if (next_stylesheets != stylesheets)
+			ce_stylesheets_close(next_stylesheets);
 		if (failure == CE_RENDER_TOO_TALL)
 			message = L"The page has too many lines to display.";
 		else if (failure == CE_RENDER_TOO_WIDE)
@@ -599,6 +695,11 @@ static int display_page(HWND window, const char *url, char *header, char *source
 
 	if (page && navigation != NAV_RELAYOUT)
 		ce_history_update(&history, &current);
+	if (stylesheets != next_stylesheets)
+		ce_stylesheets_close(stylesheets);
+	stylesheets = next_stylesheets;
+	stylesheets_changed = 0;
+	page_style_revision = style_revision;
 	clear_images();
 	ce_close_page(page);
 	page = replacement;
@@ -624,10 +725,15 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	has_match = 0;
 	if (navigation != NAV_RELAYOUT)
 		ce_history_visit(&history, &current, navigation);
+	if (navigation != NAV_RELAYOUT) {
+		ce_history_record(&recent_history, &current);
+		if (settings.save_history)
+			ce_history_save(&recent_history);
+	}
 	show_address(current.url);
 	set_title(window);
 	refresh_page(window);
-	if (images_pending())
+	if (images_pending() || styles_pending())
 		start_activity_timer(window);
 	return 1;
 }
@@ -650,10 +756,8 @@ static int open_local(HWND window, const char *url, int navigation)
 	}
 	success = display_page(window, url, NULL, source, length, navigation);
 	free(source);
-	if (success) {
-		ce_http_close(displayed_request);
-		displayed_request = NULL;
-	}
+	if (success)
+		clear_displayed_response();
 	return success;
 }
 
@@ -666,12 +770,14 @@ static const WCHAR *request_error(enum ce_http_error error)
 	case CE_HTTP_TOO_MANY_REDIRECTS: return L"The site redirected too many times.";
 	case CE_HTTP_LOOKUP_ERROR: return L"Could not find the server. Check the network connection.";
 	case CE_HTTP_CONNECT_ERROR: return L"Could not reach the server. Check the network connection.";
+	case CE_HTTP_PROXY_ERROR: return L"The proxy refused the connection.";
 	case CE_HTTP_TLS_ERROR: return L"Could not establish a secure connection.";
 	case CE_HTTP_IO_ERROR: return L"The connection was interrupted.";
 	case CE_HTTP_TIMEOUT: return L"The server did not respond in time.";
 	case CE_HTTP_BAD_RESPONSE: return L"The server sent an invalid response.";
 	case CE_HTTP_UNSUPPORTED_ENCODING: return L"The server used an unsupported encoding.";
 	case CE_HTTP_TOO_LARGE: return L"The response is too large.";
+	case CE_HTTP_FILE_ERROR: return L"Could not save the download.";
 	case CE_HTTP_NO_MEMORY: return L"Out of memory.";
 	default: return L"Could not load the page.";
 	}
@@ -681,6 +787,9 @@ static void cancel_request(HWND window)
 {
 	ce_http_close(pending_request);
 	pending_request = NULL;
+	ce_alternate_close(alternate_pending);
+	alternate_pending = NULL;
+	ce_download_cancel(&download);
 	set_title(window);
 }
 
@@ -693,16 +802,39 @@ static BOOL start_activity_timer(HWND window)
 
 static void release_idle_memory(HWND window)
 {
+	int tab;
+
 	if (page && ce_page_image_count(page)) {
 		clear_images();
 		next_image = ce_page_image_count(page);
 		refresh_page(window);
 	}
-	ce_http_close(displayed_request);
-	displayed_request = NULL;
+	clear_displayed_response();
+	ce_stylesheets_close(stylesheets);
+	stylesheets = NULL;
+	stylesheets_changed = 0;
+	for (tab = 0; tab < tab_count; ++tab) {
+		struct browser_tab *parked = &tabs[tab];
+		int image;
+
+		for (image = 0; image < CE_PAGE_IMAGE_LIMIT; ++image) {
+			if (parked->bitmaps[image])
+				DeleteObject(parked->bitmaps[image]);
+			parked->bitmaps[image] = NULL;
+		}
+		parked->next_image = ce_page_image_count(parked->page);
+		ce_http_close(parked->response);
+		parked->response = NULL;
+		ce_alternate_close(parked->alternate);
+		parked->alternate = NULL;
+		ce_stylesheets_close(parked->stylesheets);
+		parked->stylesheets = NULL;
+		parked->stylesheets_changed = 0;
+	}
 	free(network_profiles);
 	network_profiles = NULL;
 	network_profile_count = 0;
+	ce_http_disconnect_idle();
 	ce_tls_shutdown();
 }
 
@@ -711,7 +843,7 @@ static void open_url(HWND window, const char *url, int navigation);
 static void begin_page_action(HWND window)
 {
 	++page_modal_depth;
-	if (pending_request)
+	if (loading_page())
 		cancel_request(window);
 }
 
@@ -719,6 +851,11 @@ static void end_page_action(HWND window)
 {
 	if (--page_modal_depth != 0)
 		return;
+	if (deferred_close) {
+		deferred_close = 0;
+		PostMessage(window, WM_CLOSE, 0, 0);
+		return;
+	}
 	if (deferred_relayout) {
 		deferred_relayout = 0;
 		if (page && !ce_page_has_form_edits(page))
@@ -738,10 +875,10 @@ static int type_is(const char *type, const char *test)
 		(!type[length] || type[length] == ';' || type[length] == ' ');
 }
 
-static int is_download(const struct ce_http_response *response)
+static int is_download(char *header)
 {
-	char *disposition = parse_header(response->header, "Content-Disposition", NULL);
-	char *type = parse_header(response->header, "Content-Type", NULL);
+	char *disposition = parse_header(header, "Content-Disposition", NULL);
+	char *type = parse_header(header, "Content-Type", NULL);
 	int download = (disposition && type_is(disposition, "attachment")) ||
 		(type && !type_is(type, "text/html") && !type_is(type, "text/plain") &&
 		 !type_is(type, "application/xhtml+xml"));
@@ -751,61 +888,146 @@ static int is_download(const struct ce_http_response *response)
 	return download;
 }
 
-static void save_response(HWND window, const struct ce_http_response *response)
+static char *download_name(const char *url, char *header, char file[MAX_PATH])
 {
-	const char *name = response->url + strcspn(response->url, "?#");
+	const char *name = url + strcspn(url, "?#");
 	const char *start = name;
-	char file[MAX_PATH];
-	char *disposition = parse_header(response->header, "Content-Disposition", NULL);
+	char *disposition = parse_header(header, "Content-Disposition", NULL);
 	char *suggested = NULL;
 	size_t length;
 
-	while (start > response->url && start[-1] != '/')
+	while (start > url && start[-1] != '/')
 		--start;
 	length = name - start;
-	if (length >= sizeof(file))
+	if (length >= MAX_PATH)
 		length = 0;
 	memcpy(file, start, length);
 	file[length] = 0;
-	begin_page_action(window);
 	if (disposition)
 		parse_header_param(disposition, "filename", &suggested, 1);
+	free(disposition);
+	return suggested;
+}
+
+static void save_response(HWND window, const struct ce_http_response *response)
+{
+	char file[MAX_PATH];
+	char *suggested = download_name(response->url, response->header, file);
+
+	begin_page_action(window);
 	if (ce_browser_save(window, suggested ? suggested : file, response->body, response->length) < 0)
 		show_message(window, L"Could not save the download.");
 	free(suggested);
-	free(disposition);
 	end_page_action(window);
+}
+
+static enum ce_http_error start_download(void *owner, const char *url, char *header,
+					int status, int gzip, int *limit, int *stream)
+{
+	char file[MAX_PATH];
+	char *suggested;
+	int selected;
+
+	if (status < 200 || status >= 300 || gzip || !is_download(header))
+		return CE_HTTP_OK;
+	suggested = download_name(url, header, file);
+	++page_modal_depth;
+	selected = ce_download_open(&download, (HWND)owner, suggested ? suggested : file);
+	--page_modal_depth;
+	download_prompted = 1;
+	free(suggested);
+	if (selected <= 0)
+		return selected ? CE_HTTP_FILE_ERROR : CE_HTTP_CANCELLED;
+	*limit = CE_DOWNLOAD_LIMIT;
+	*stream = 1;
+	return CE_HTTP_OK;
+}
+
+static enum ce_http_error write_download(void *owner, const char *data, int length)
+{
+	(void)owner;
+	return ce_download_write(&download, data, length) ? CE_HTTP_OK : CE_HTTP_FILE_ERROR;
 }
 
 static void save_current(HWND window)
 {
-	if (displayed_request)
-		save_response(window, ce_http_response(displayed_request));
+	const struct ce_http_response *response = displayed_response();
+
+	if (response)
+		save_response(window, response);
+}
+
+static void authenticate(HWND window)
+{
+	struct ce_http_request *request = pending_request;
+	WCHAR host[256], user[128] = L"", password[128] = L"";
+	char utf8_user[384] = "", utf8_password[384] = "";
+	WCHAR title[320];
+	int accepted = 0;
+
+	if (!ce_utf8_to_wide(ce_http_auth_host(request), host, sizeof_array(host)))
+		host[0] = 0;
+	++page_modal_depth;
+	wsprintfW(title, L"Username for %s", host);
+	if (ce_browser_text(window, browser_instance, title, user, sizeof_array(user), 0, 0)) {
+		const WCHAR *label = ce_http_auth_encrypted(request) ?
+			L"Password" : L"Password (sent without encryption)";
+
+		accepted = ce_browser_text(window, browser_instance, label, password,
+					   sizeof_array(password), 1, 0) &&
+			ce_wide_to_utf8(user, utf8_user, sizeof(utf8_user)) &&
+			ce_wide_to_utf8(password, utf8_password, sizeof(utf8_password));
+	}
+	if (pending_request == request)
+		ce_http_authenticate(request, accepted ? utf8_user : NULL,
+				     accepted ? utf8_password : NULL, GetTickCount());
+	clear_private(password, sizeof(password));
+	clear_private(utf8_password, sizeof(utf8_password));
+	last_activity_tick = GetTickCount();
+	last_activity_time = time(NULL);
+	end_page_action(window);
 }
 
 static void step_request(HWND window, unsigned long now)
 {
 	enum ce_http_stage stage = ce_http_step(pending_request, now);
 
+	if (download_prompted) {
+		download_prompted = 0;
+		now = GetTickCount();
+		last_activity_tick = now;
+		last_activity_time = time(NULL);
+		ce_http_resumed(pending_request, now);
+	}
 	if (stage == CE_HTTP_COMPLETE) {
 		const struct ce_http_response *response = ce_http_response(pending_request);
 		struct ce_http_request *loaded = pending_request;
 
 		pending_request = NULL;
-		if (is_download(response)) {
+		if (settings.keep_cookies)
+			ce_cookie_save(cookies, 0);
+		if (response->streamed) {
+			if (!ce_download_finish(&download))
+				show_message(window, L"Could not save the download.");
+			ce_http_close(loaded);
+			show_address(current.url);
+			set_title(window);
+		} else if (is_download(response->header)) {
 			save_response(window, response);
 			ce_http_close(loaded);
 			show_address(current.url);
 			set_title(window);
 		} else if (display_page(window, response->url, response->header, response->body,
 					response->length, pending_navigation)) {
-			ce_http_close(displayed_request);
+			clear_displayed_response();
 			displayed_request = loaded;
 		} else {
 			ce_http_close(loaded);
 			set_title(window);
 		}
 		note_heap();
+	} else if (stage == CE_HTTP_AUTH) {
+		authenticate(window);
 	} else if (stage == CE_HTTP_FAILED) {
 		int detail;
 		enum ce_http_error error = ce_http_error(pending_request, &detail);
@@ -815,8 +1037,12 @@ static void step_request(HWND window, unsigned long now)
 		if (error == CE_HTTP_TLS_ERROR &&
 		    ce_utf8_to_wide(ce_tls_error_text(detail), tls_message, sizeof_array(tls_message)))
 			message = tls_message;
+		if (error == CE_HTTP_TOO_LARGE)
+			message = download.file ? L"The download exceeds 16 MiB." :
+				L"The page or compressed response exceeds 512 KiB.";
 		cancel_request(window);
-		show_message(window, message);
+		if (error != CE_HTTP_CANCELLED)
+			show_message(window, message);
 	} else if (stage == CE_HTTP_RECEIVE) {
 		unsigned long received = ce_http_received(pending_request);
 
@@ -839,6 +1065,10 @@ static void step_request(HWND window, unsigned long now)
 		last_stage = stage;
 		display_title(window, status[stage]);
 	}
+	if (deferred_relayout || deferred_memory_release || deferred_close) {
+		++page_modal_depth;
+		end_page_action(window);
+	}
 }
 
 static int same_resource(const char *first, const char *second)
@@ -848,23 +1078,159 @@ static int same_resource(const char *first, const char *second)
 	return length == strcspn(second, "#") && !memcmp(first, second, length);
 }
 
-static void open_url_body(HWND window, const char *url, int navigation, const char *body)
+static int alternative_scheme(const char *url)
+{
+	return !c_strncasecmp(url, "gopher://", 9) || !c_strncasecmp(url, "gemini://", 9);
+}
+
+static void start_alternate(HWND window, const char *url, int navigation, int private_input)
+{
+	char address[URL_CAPACITY];
+
+	if (strlen(url) >= sizeof(address)) {
+		show_message(window, L"The address is too long.");
+		return;
+	}
+	strcpy(address, url);
+	ce_http_disconnect_idle();
+	pending_navigation = navigation;
+	alternate_private = private_input;
+	alternate_pending = ce_alternate_start(address, &ce_gemini_tls_backend, GetTickCount());
+	if (!alternate_pending) {
+		show_message(window, L"Out of memory.");
+	} else if (!start_activity_timer(window)) {
+		cancel_request(window);
+		show_message(window, L"Could not start the request.");
+	} else {
+		if (private_input)
+			ce_alternate_set_private(alternate_pending);
+		last_stage = CE_HTTP_FAILED;
+		display_title(window, L"Finding server");
+	}
+}
+
+static void answer_alternate(HWND window, struct ce_alternate_request *request, int private_input)
+{
+	const char *reply;
+	int secret = 0;
+
+	begin_page_action(window);
+	reply = ce_alternate_input(request, &secret);
+	if (reply) {
+		WCHAR prompt[160], answer[160] = L"";
+		char utf8[480], url[URL_CAPACITY];
+
+		if (!ce_utf8_to_wide(reply, prompt, sizeof_array(prompt)))
+			memcpy(prompt, L"Enter a value", sizeof(L"Enter a value"));
+		if (ce_browser_text(window, browser_instance, prompt, answer, sizeof_array(answer),
+				    secret, 0)) {
+			if (ce_wide_to_utf8(answer, utf8, sizeof(utf8)) &&
+			    ce_alternate_query(request, utf8, url, sizeof(url)))
+				start_alternate(window, url, pending_navigation, private_input || secret);
+			else
+				show_message(window, L"The response is too long.");
+		}
+		clear_private(answer, sizeof(answer));
+		clear_private(utf8, sizeof(utf8));
+		clear_private(url, sizeof(url));
+	} else {
+		const char *redirect = ce_alternate_redirect(request);
+
+		if (redirect && (!c_strncasecmp(redirect, "https://", 8) ||
+				 !c_strncasecmp(redirect, "http://", 7)) &&
+		    MessageBox(window, L"This Gemini page redirects to a web address. Open it?",
+			       APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES)
+			open_url(window, redirect, pending_navigation);
+	}
+	end_page_action(window);
+}
+
+static void step_alternate(HWND window, unsigned long now)
+{
+	struct ce_alternate_request *request = alternate_pending;
+	enum ce_http_stage stage = ce_alternate_step(request, now);
+
+	if (stage == CE_HTTP_COMPLETE) {
+		const struct ce_http_response *response = ce_alternate_response(request);
+		char safe_url[URL_CAPACITY];
+		const char *address = response->url;
+
+		alternate_pending = NULL;
+		if (alternate_private) {
+			size_t length = strcspn(address, "?#");
+
+			if (length >= sizeof(safe_url)) {
+				ce_alternate_close(request);
+				set_title(window);
+				show_message(window, L"The address is too long.");
+				return;
+			}
+			memcpy(safe_url, address, length);
+			safe_url[length] = 0;
+			address = safe_url;
+		}
+		if (is_download(response->header)) {
+			save_response(window, response);
+		} else if (display_page(window, address, response->header, response->body,
+					response->length, pending_navigation)) {
+			clear_displayed_response();
+			alternate_displayed = request;
+			return;
+		}
+		ce_alternate_close(request);
+		show_address(current.url);
+		set_title(window);
+	} else if (stage == CE_HTTP_AUTH) {
+		alternate_pending = NULL;
+		set_title(window);
+		answer_alternate(window, request, alternate_private);
+		ce_alternate_close(request);
+	} else if (stage == CE_HTTP_FAILED) {
+		int detail;
+		enum ce_http_error error = ce_alternate_error(request, &detail);
+		const char *message = ce_alternate_message(request);
+		const WCHAR *display = request_error(error);
+		WCHAR text[250];
+
+		if (error == CE_HTTP_TLS_ERROR)
+			message = ce_gemini_tls_error_text(detail);
+		if (message && ce_utf8_to_wide(message, text, sizeof_array(text)))
+			display = text;
+		cancel_request(window);
+		show_message(window, display);
+	} else if (stage == CE_HTTP_TLS) {
+		show_securing_progress(window, now);
+	} else if (stage != last_stage) {
+		static const WCHAR *status[] = {
+			L"Finding server", L"Connecting", NULL,
+			L"Sending request", L"Receiving page"
+		};
+
+		last_stage = stage;
+		display_title(window, status[stage]);
+	}
+}
+
+static void open_url_body(HWND window, const char *url, int navigation, const char *body,
+			  unsigned int body_length, const char *content_type)
 {
 	if (!finish_form_edit(window, 1))
 		return;
 	if (navigation != NAV_RELAYOUT) {
 		stop_image_request();
+		ce_stylesheets_cancel(stylesheets);
 		cancel_request(window);
 	}
-	if (!body && displayed_request && same_resource(current.url, url) &&
+	if (!body && displayed_response() && same_resource(current.url, url) &&
 	    (navigation == NAV_RELAYOUT || strcmp(current.url, url))) {
-		const struct ce_http_response *response = ce_http_response(displayed_request);
+		const struct ce_http_response *response = displayed_response();
 
 		display_page(window, url, response->header, response->body,
 			     response->length, navigation);
 	} else if (!c_strncasecmp(url, "http://", 7) || !c_strncasecmp(url, "https://", 8)) {
 		char stable_url[URL_CAPACITY];
 		unsigned long now = GetTickCount();
+		struct ce_http_body_sink sink;
 
 		if (navigation == NAV_RELAYOUT)
 			return;
@@ -874,7 +1240,12 @@ static void open_url_body(HWND window, const char *url, int navigation, const ch
 		}
 		strcpy(stable_url, url);
 		pending_navigation = navigation;
-		pending_request = ce_http_start(stable_url, &ce_http_tls_backend, now, current.url, body, &cookies);
+		sink.context = window;
+		sink.begin = start_download;
+		sink.write = write_download;
+		pending_request = ce_http_start_with_sink(stable_url, &ce_http_tls_backend, now,
+							 current.url, body, body_length, content_type,
+							 &cookies, &sink);
 		if (!pending_request) {
 			show_message(window, L"Out of memory.");
 		} else if (!start_activity_timer(window)) {
@@ -884,6 +1255,9 @@ static void open_url_body(HWND window, const char *url, int navigation, const ch
 			last_stage = CE_HTTP_FAILED;
 			step_request(window, now);
 		}
+	} else if (!body && alternative_scheme(url)) {
+		if (navigation != NAV_RELAYOUT)
+			start_alternate(window, url, navigation, 0);
 	} else if (body) {
 		show_message(window, L"Forms can submit to web addresses only.");
 	} else {
@@ -893,7 +1267,7 @@ static void open_url_body(HWND window, const char *url, int navigation, const ch
 
 static void open_url(HWND window, const char *url, int navigation)
 {
-	open_url_body(window, url, navigation, NULL);
+	open_url_body(window, url, navigation, NULL, 0, NULL);
 }
 
 static void choose_file(HWND window)
@@ -925,17 +1299,24 @@ static void visit_history(HWND window, int index)
 static void show_history(HWND window)
 {
 	const char *entries[CE_HISTORY_LIMIT];
-	int index = history.selected;
+	int index = 0;
 	int item;
 
-	for (item = 0; item < history.count; ++item) {
-		const struct ce_location *location = ce_history_at(&history, item);
+	for (item = 0; item < recent_history.count; ++item) {
+		const struct ce_location *location = ce_history_at(&recent_history,
+								 recent_history.count - 1 - item);
 
 		entries[item] = location->title[0] ? location->title : location->url;
 	}
 	begin_page_action(window);
-	if (ce_browser_choose(window, browser_instance, L"History", entries, history.count, &index, 0))
-		visit_history(window, index);
+	if (ce_browser_choose(window, browser_instance, L"History", entries,
+			      recent_history.count, &index, 0)) {
+		const struct ce_location *location = ce_history_at(&recent_history,
+								 recent_history.count - 1 - index);
+
+		if (location)
+			open_url(window, location->url, NAV_OPEN);
+	}
 	end_page_action(window);
 }
 
@@ -1285,8 +1666,13 @@ static void disconnect_profile(HWND window)
 {
 	DWORD error;
 
+	cancel_request(window);
 	stop_image_request();
+	ce_stylesheets_close(stylesheets);
+	stylesheets = NULL;
+	stylesheets_changed = 0;
 	next_image = ce_page_image_count(page);
+	ce_http_disconnect_idle();
 
 	ce_ras_check(&dial_link, &error);
 	if (ce_ras_disconnect(&dial_link)) {
@@ -1307,27 +1693,40 @@ static void activity_tick(HWND window)
 
 	last_activity_tick = now;
 	last_activity_time = wall;
+	if (wake_gap)
+		ce_http_disconnect_idle();
+	if (wake_gap)
+		ce_stylesheets_cancel(stylesheets);
 	if (wake_gap && image_request) {
 		stop_image_request();
 		++next_image;
 	}
-	if (wake_gap && pending_request) {
+	if (wake_gap && loading_page()) {
 		cancel_request(window);
 		show_message(window, L"The connection stopped while pElinks was inactive.");
 	}
-	if (dial_link.hanging_up || (pending_request && dial_link.connection)) {
+	if (dial_link.hanging_up || (loading_page() && dial_link.connection)) {
 		DWORD error;
 
-		if (ce_ras_check(&dial_link, &error) == CE_RAS_FAILED && pending_request) {
+		if (ce_ras_check(&dial_link, &error) == CE_RAS_FAILED && loading_page()) {
 			cancel_request(window);
 			show_message(window, L"The network connection was interrupted.");
 		}
 	}
 	if (pending_request)
 		step_request(window, now);
+	else if (alternate_pending)
+		step_alternate(window, now);
+	else if (!dial_link.hanging_up && styles_pending()) {
+		stylesheets_changed |= ce_stylesheets_step(stylesheets, &ce_http_tls_backend, now);
+		if (!ce_stylesheets_pending(stylesheets) && stylesheets_changed && displayed_request &&
+		    !ce_page_has_form_edits(page) && !form_entry)
+			open_url(window, current.url, NAV_RELAYOUT);
+	}
 	else if (!dial_link.hanging_up && images_pending())
 		step_images(window, now);
-	if (!pending_request && !dial_link.hanging_up && !images_pending())
+	if (!loading_page() && !dial_link.hanging_up && !images_pending() &&
+	    !styles_pending() && !ce_http_idle(now))
 		KillTimer(window, ACTIVITY_TIMER);
 }
 
@@ -1430,7 +1829,7 @@ static int edit_text_field(HWND window, const struct el_form_control *control,
 				text[--write] = L'\r';
 		}
 	}
-	if (pending_request) {
+	if (loading_page()) {
 		cancel_request(window);
 		show_address(current.url);
 	}
@@ -1483,11 +1882,33 @@ static void edit_form(HWND window, const struct el_form_control *control)
 	case FC_RESET:
 		ce_page_form_reset(page, control);
 		break;
+	case FC_FILE: {
+		char path[3 * MAX_PATH + 1];
+		int picked;
+
+		if (!ce_form_file_supported(control)) {
+			show_message(window, L"This form does not support file uploads.");
+			break;
+		}
+		begin_page_action(window);
+		picked = ce_browser_upload_pick(window, path, sizeof(path));
+		if (picked == -2)
+			show_message(window, L"Choose a file smaller than 128 KiB.");
+		else if (picked < 0 || (picked && !ce_page_form_set_text(page, control, path)))
+			show_message(window, L"Could not select the file.");
+		end_page_action(window);
+		break;
+	}
 	case FC_SUBMIT: {
 		struct ce_form_submission submission;
 
 		if (!ce_page_form_submit(page, control, &submission)) {
-			show_message(window, L"This form could not be submitted.");
+			if (submission.upload_error == CE_FORM_UPLOAD_TOO_LARGE)
+				show_message(window, L"The upload exceeds 128 KiB.");
+			else if (submission.upload_error == CE_FORM_UPLOAD_UNREADABLE)
+				show_message(window, L"Could not read the selected file.");
+			else
+				show_message(window, L"This form could not be submitted.");
 			break;
 		}
 		if (!c_strncasecmp(current.url, "https://", 8) &&
@@ -1498,7 +1919,8 @@ static void edit_form(HWND window, const struct el_form_control *control)
 			   c_strncasecmp(submission.url, "https://", 8)) {
 			show_message(window, L"The form does not submit to a web address.");
 		} else {
-			open_url_body(window, submission.url, NAV_OPEN, submission.body);
+			open_url_body(window, submission.url, NAV_OPEN, submission.body,
+				      submission.body_length, submission.content_type);
 		}
 		ce_form_submission_free(&submission);
 		return;
@@ -1532,8 +1954,7 @@ static void follow_link(HWND window, const POINT *pointer)
 		return;
 	url = ce_page_link(page, current.active);
 	if (url) {
-		if ((!c_strncasecmp(current.url, "http://", 7) ||
-		     !c_strncasecmp(current.url, "https://", 8)) &&
+		if (c_strncasecmp(current.url, "file:", 5) &&
 		    !c_strncasecmp(url, "file:", 5))
 			return;
 		open_url(window, url, NAV_OPEN);
@@ -1548,7 +1969,7 @@ static void follow_link(HWND window, const POINT *pointer)
 
 static void toggle_images(HWND window)
 {
-	if (pending_request)
+	if (loading_page())
 		return;
 	show_images = !show_images;
 	if (!show_images)
@@ -1561,16 +1982,237 @@ static void toggle_images(HWND window)
 		return;
 	}
 	if (ce_page_has_form_edits(page) ||
-	    (!displayed_request && c_strncasecmp(current.url, "file:", 5))) {
+	    (!displayed_response() && c_strncasecmp(current.url, "file:", 5))) {
 		show_message(window, L"The image setting applies to the next page.");
 		return;
 	}
 	open_url(window, current.url, NAV_RELAYOUT);
 }
 
+static int save_settings(HWND window)
+{
+	if (ce_state_write(CE_STATE_SETTINGS, &settings, sizeof(settings)))
+		return 1;
+	show_message(window, L"Could not save settings.");
+	return 0;
+}
+
+static void set_proxy(HWND window)
+{
+	WCHAR text[260];
+	char proxy[sizeof(settings.proxy)];
+
+	if (!ce_utf8_to_wide(settings.proxy, text, sizeof_array(text)))
+		text[0] = 0;
+	begin_page_action(window);
+	if (ce_browser_text(window, browser_instance, L"Proxy host[:port] (empty for Direct)",
+			    text, sizeof_array(text), 0, 0)) {
+		memset(proxy, 0, sizeof(proxy));
+		if (!ce_wide_to_utf8(text, proxy, sizeof(proxy)) || !ce_http_set_proxy(proxy)) {
+			show_message(window, L"Enter a host name and optional port.");
+		} else {
+			char old_proxy[sizeof(settings.proxy)];
+
+			memcpy(old_proxy, settings.proxy, sizeof(old_proxy));
+			memcpy(settings.proxy, proxy, sizeof(settings.proxy));
+			if (!save_settings(window)) {
+				memcpy(settings.proxy, old_proxy, sizeof(settings.proxy));
+				ce_http_set_proxy(old_proxy);
+			}
+			stop_image_request();
+			ce_stylesheets_cancel(stylesheets);
+		}
+	}
+	end_page_action(window);
+}
+
+static void toggle_privacy(HWND window, unsigned int *setting, enum ce_state_file kind)
+{
+	int saved;
+
+	if (*setting && !ce_state_clear(kind)) {
+		show_message(window, L"Could not remove saved browsing data.");
+		return;
+	}
+	if (!*setting) {
+		saved = kind == CE_STATE_HISTORY ?
+			!recent_history.count || ce_history_save(&recent_history) :
+			ce_cookie_save(cookies, 1);
+		if (!saved) {
+			show_message(window, L"Could not save browsing data.");
+			return;
+		}
+	}
+	*setting = !*setting;
+	if (!save_settings(window)) {
+		if (*setting)
+			ce_state_clear(kind);
+		*setting = !*setting;
+	}
+}
+
+static void toggle_page_style(HWND window, unsigned int *setting)
+{
+	*setting = !*setting;
+	if (!save_settings(window)) {
+		*setting = !*setting;
+		return;
+	}
+	++style_revision;
+	if (!settings.css || !settings.external_css) {
+		ce_stylesheets_close(stylesheets);
+		stylesheets = NULL;
+		stylesheets_changed = 0;
+	}
+	if (loading_page() || !page)
+		return;
+	if (ce_page_has_form_edits(page) ||
+	    (!displayed_response() && c_strncasecmp(current.url, "file:", 5))) {
+		show_message(window, L"The style setting applies to the next page.");
+		return;
+	}
+	open_url(window, current.url, NAV_RELAYOUT);
+}
+
+static void clear_history(HWND window)
+{
+	int tab;
+
+	memset(&recent_history, 0, sizeof(recent_history));
+	memset(&history, 0, sizeof(history));
+	for (tab = 0; tab < tab_count; ++tab)
+		memset(&tabs[tab].history, 0, sizeof(tabs[tab].history));
+	if (!ce_state_clear(CE_STATE_HISTORY))
+		show_message(window, L"Could not remove saved history.");
+}
+
+static void clear_cookies(HWND window)
+{
+	begin_page_action(window);
+	ce_cookie_free(cookies);
+	cookies = NULL;
+	if (!ce_state_clear(CE_STATE_COOKIES))
+		show_message(window, L"Could not remove saved cookies.");
+	end_page_action(window);
+}
+
+static void switch_tab(HWND window, int destination, int closing)
+{
+	struct browser_tab *source = &tabs[active_tab];
+	struct browser_tab *target = &tabs[destination];
+
+	if (!finish_form_edit(window, 1))
+		return;
+	cancel_request(window);
+	stop_image_request();
+	ce_stylesheets_cancel(stylesheets);
+	if (closing) {
+		clear_images();
+		ce_close_page(page);
+		clear_displayed_response();
+		ce_stylesheets_close(stylesheets);
+	} else {
+		source->page = page;
+		source->response = displayed_request;
+		source->alternate = alternate_displayed;
+		source->stylesheets = stylesheets;
+		source->stylesheets_changed = stylesheets_changed;
+		source->page_style_revision = page_style_revision;
+		source->location = current;
+		source->history = history;
+		memcpy(source->bitmaps, image_bitmaps, sizeof(image_bitmaps));
+		source->next_image = next_image;
+		source->page_images_enabled = page_images_enabled;
+	}
+	page = target->page;
+	displayed_request = target->response;
+	alternate_displayed = target->alternate;
+	stylesheets = target->stylesheets;
+	stylesheets_changed = target->stylesheets_changed;
+	page_style_revision = target->page_style_revision;
+	current = target->location;
+	history = target->history;
+	memcpy(image_bitmaps, target->bitmaps, sizeof(image_bitmaps));
+	next_image = target->next_image;
+	page_images_enabled = target->page_images_enabled;
+	memset(target, 0, sizeof(*target));
+	if (closing) {
+		--tab_count;
+		memmove(source, source + 1, (tab_count - active_tab) * sizeof(*source));
+		memset(&tabs[tab_count], 0, sizeof(*source));
+		if (destination > active_tab)
+			--destination;
+	}
+	active_tab = destination;
+	has_match = 0;
+	finish_address(window);
+	show_address(current.url);
+	set_title(window);
+	refresh_page(window);
+	if (page && !ce_page_has_form_edits(page) &&
+	    (page_style_revision != style_revision || page_images_enabled != show_images) &&
+	    (displayed_response() || !c_strncasecmp(current.url, "file:", 5)))
+		open_url(window, current.url, NAV_RELAYOUT);
+	if (images_pending() || styles_pending())
+		start_activity_timer(window);
+}
+
+static void new_tab(HWND window)
+{
+	if (tab_count == TAB_LIMIT)
+		return;
+	switch_tab(window, tab_count, 0);
+	if (active_tab == tab_count) {
+		++tab_count;
+		edit_address(window);
+	}
+}
+
+static void choose_tab(HWND window)
+{
+	const char *entries[TAB_LIMIT];
+	int tab, selected = active_tab;
+
+	for (tab = 0; tab < tab_count; ++tab) {
+		const struct ce_location *location = tab == active_tab ? &current : &tabs[tab].location;
+
+		entries[tab] = location->title[0] ? location->title :
+			       location->url[0] ? location->url : "New Tab";
+	}
+	begin_page_action(window);
+	if (ce_browser_choose(window, browser_instance, L"Tabs", entries, tab_count, &selected, 0) &&
+	    selected != active_tab)
+		switch_tab(window, selected, 0);
+	end_page_action(window);
+}
+
+static void add_settings_menu(HMENU menu)
+{
+	HMENU options = CreatePopupMenu();
+
+	if (!options)
+		return;
+	AppendMenu(options, MF_STRING, COMMAND_PROXY, L"Proxy...");
+	AppendMenu(options, MF_SEPARATOR, 0, NULL);
+	AppendMenu(options, settings.save_history ? MF_CHECKED : MF_UNCHECKED,
+		   COMMAND_SAVE_HISTORY, L"Save Browsing History");
+	AppendMenu(options, settings.keep_cookies ? MF_CHECKED : MF_UNCHECKED,
+		   COMMAND_KEEP_COOKIES, L"Keep Cookies Between Sessions");
+	AppendMenu(options, MF_STRING, COMMAND_CLEAR_HISTORY, L"Clear History");
+	AppendMenu(options, MF_STRING, COMMAND_CLEAR_COOKIES, L"Clear Cookies");
+	AppendMenu(options, MF_SEPARATOR, 0, NULL);
+	AppendMenu(options, settings.css ? MF_CHECKED : MF_UNCHECKED, COMMAND_CSS, L"Use Page Styles");
+	AppendMenu(options, (settings.external_css ? MF_CHECKED : MF_UNCHECKED) |
+		   (settings.css ? MF_ENABLED : MF_GRAYED), COMMAND_EXTERNAL_CSS, L"Load External Stylesheets");
+	AppendMenu(options, MF_STRING, COMMAND_CLEAR_GEMINI, L"Clear Gemini Trust...");
+	if (!AppendMenu(menu, MF_POPUP, (UINT)options, L"Settings"))
+		DestroyMenu(options);
+}
+
 static void browse_menu(HWND window)
 {
 	HMENU menu = CreatePopupMenu();
+	HMENU bookmarks, tab_menu;
 	POINT point;
 
 	if (!menu)
@@ -1578,20 +2220,38 @@ static void browse_menu(HWND window)
 	AppendMenu(menu, history.selected > 0 ? MF_STRING : MF_GRAYED, COMMAND_BACK, L"Back");
 	AppendMenu(menu, history.selected + 1 < history.count ? MF_STRING : MF_GRAYED,
 		   COMMAND_FORWARD, L"Forward");
-	AppendMenu(menu, history.count ? MF_STRING : MF_GRAYED, COMMAND_HISTORY, L"History...");
+	AppendMenu(menu, recent_history.count ? MF_STRING : MF_GRAYED, COMMAND_HISTORY, L"History...");
 	AppendMenu(menu, MF_SEPARATOR, 0, NULL);
-	AppendMenu(menu, MF_STRING, COMMAND_BOOKMARKS, L"Bookmarks...");
-	AppendMenu(menu, page ? MF_STRING : MF_GRAYED, COMMAND_ADD_BOOKMARK, L"Add Bookmark...");
+	bookmarks = CreatePopupMenu();
+	if (bookmarks) {
+		AppendMenu(bookmarks, MF_STRING, COMMAND_BOOKMARKS, L"Open...");
+		AppendMenu(bookmarks, page ? MF_STRING : MF_GRAYED, COMMAND_ADD_BOOKMARK, L"Add...");
+		AppendMenu(bookmarks, MF_STRING, COMMAND_IMPORT_BOOKMARKS, L"Import XBEL...");
+		AppendMenu(bookmarks, ce_library_count(library) ? MF_STRING : MF_GRAYED,
+			   COMMAND_EXPORT_BOOKMARKS, L"Export XBEL...");
+		if (!AppendMenu(menu, MF_POPUP, (UINT)bookmarks, L"Bookmarks"))
+			DestroyMenu(bookmarks);
+	}
 	AppendMenu(menu, page ? MF_STRING : MF_GRAYED, COMMAND_FIND, L"Find...");
-	AppendMenu(menu, displayed_request ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
-	AppendMenu(menu, (pending_request ? MF_GRAYED : MF_STRING) |
+	AppendMenu(menu, displayed_response() ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
+	AppendMenu(menu, (loading_page() ? MF_GRAYED : MF_STRING) |
 		   (show_images ? MF_CHECKED : MF_UNCHECKED), COMMAND_IMAGES, L"Show Images");
+	AppendMenu(menu, MF_SEPARATOR, 0, NULL);
+	tab_menu = CreatePopupMenu();
+	if (tab_menu) {
+		AppendMenu(tab_menu, tab_count < TAB_LIMIT ? MF_STRING : MF_GRAYED, COMMAND_TAB_NEW, L"New");
+		AppendMenu(tab_menu, tab_count > 1 ? MF_STRING : MF_GRAYED, COMMAND_TAB_SWITCH, L"Switch...");
+		AppendMenu(tab_menu, tab_count > 1 ? MF_STRING : MF_GRAYED, COMMAND_TAB_CLOSE, L"Close");
+		if (!AppendMenu(menu, MF_POPUP, (UINT)tab_menu, L"Tabs"))
+			DestroyMenu(tab_menu);
+	}
+	add_settings_menu(menu);
 	point.x = 0;
 	point.y = NAV_HEIGHT - 1;
 	ClientToScreen(close_button, &point);
+	SetFocus(window);
 	TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
 	DestroyMenu(menu);
-	SetFocus(window);
 }
 
 static COLORREF ce_colour(unsigned int index)
@@ -1819,6 +2479,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_COMMAND: {
 		unsigned int command = LOWORD(wparam);
 
+		if (page_modal_depth)
+			return 0;
 		if (command == COMMAND_CLOSE)
 			return SendMessage(window, WM_CLOSE, 0, 0);
 		if (command == CONTROL_ADDRESS) {
@@ -1872,6 +2534,44 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		case COMMAND_FIND: find_text(window, 0); return 0;
 		case COMMAND_IMAGES: toggle_images(window); return 0;
 		case COMMAND_SAVE: save_current(window); return 0;
+		case COMMAND_PROXY: set_proxy(window); return 0;
+		case COMMAND_SAVE_HISTORY:
+			toggle_privacy(window, &settings.save_history, CE_STATE_HISTORY);
+			return 0;
+		case COMMAND_KEEP_COOKIES:
+			toggle_privacy(window, &settings.keep_cookies, CE_STATE_COOKIES);
+			return 0;
+		case COMMAND_CLEAR_HISTORY:
+			begin_page_action(window);
+			clear_history(window);
+			end_page_action(window);
+			return 0;
+		case COMMAND_CLEAR_COOKIES: clear_cookies(window); return 0;
+		case COMMAND_CLEAR_GEMINI:
+			begin_page_action(window);
+			if (MessageBox(window, L"Clear all remembered Gemini certificates?",
+				       APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES &&
+			    !ce_gemini_clear_pins())
+				show_message(window, L"Could not clear Gemini trust.");
+			end_page_action(window);
+			return 0;
+		case COMMAND_CSS: toggle_page_style(window, &settings.css); return 0;
+		case COMMAND_EXTERNAL_CSS: toggle_page_style(window, &settings.external_css); return 0;
+		case COMMAND_TAB_NEW: new_tab(window); return 0;
+		case COMMAND_TAB_SWITCH: choose_tab(window); return 0;
+		case COMMAND_TAB_CLOSE:
+			if (tab_count > 1)
+				switch_tab(window, active_tab ? active_tab - 1 : 1, 1);
+			return 0;
+		case COMMAND_IMPORT_BOOKMARKS:
+		case COMMAND_EXPORT_BOOKMARKS:
+			begin_page_action(window);
+			if (command == COMMAND_IMPORT_BOOKMARKS)
+				ce_browser_xbel_import(window, library);
+			else
+				ce_browser_xbel_export(window, library);
+			end_page_action(window);
+			return 0;
 		}
 		if (command >= COMMAND_PROFILE && command - COMMAND_PROFILE < network_profile_count) {
 			dial_profile(window, network_profiles[command - COMMAND_PROFILE].szEntryName);
@@ -1900,14 +2600,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		paint_page(window);
 		return 0;
 	case WM_HIBERNATE:
-		if (pending_request)
-			cancel_request(window);
-		if (page_modal_depth)
+		if (page_modal_depth) {
 			deferred_memory_release = 1;
-		else
+		} else {
+			if (loading_page())
+				cancel_request(window);
 			release_idle_memory(window);
+		}
 		return 0;
 	case WM_CHAR:
+		if (page_modal_depth)
+			return 0;
 		if (wparam == '/' || wparam == ('F' & 0x1f)) {
 			find_text(window, 0);
 			return 0;
@@ -1916,12 +2619,16 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_KEYDOWN: {
 		int old_top = current.top;
 
+		if (page_modal_depth)
+			return 0;
 		if (GetKeyState(VK_CONTROL) < 0) {
 			switch (wparam) {
 			case 'B': show_bookmarks(window); return 0;
 			case 'D': add_bookmark(window); return 0;
 			case 'H': show_history(window); return 0;
 			case 'S': save_current(window); return 0;
+			case 'T': return SendMessage(window, WM_COMMAND, COMMAND_TAB_NEW, 0);
+			case 'W': return SendMessage(window, WM_COMMAND, COMMAND_TAB_CLOSE, 0);
 			case VK_LEFT: visit_history(window, history.selected - 1); return 0;
 			case VK_RIGHT: visit_history(window, history.selected + 1); return 0;
 			}
@@ -1942,12 +2649,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			finish_address(window);
 			return 0;
 		}
-		if (wparam == VK_ESCAPE && !pending_request && images_pending()) {
+		if (wparam == VK_ESCAPE && !loading_page() && images_pending()) {
 			stop_image_request();
 			next_image = ce_page_image_count(page);
 			return 0;
 		}
-		if (wparam == VK_ESCAPE && pending_request) {
+		if (wparam == VK_ESCAPE && loading_page()) {
 			cancel_request(window);
 			show_address(current.url);
 			return 0;
@@ -1987,6 +2694,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		return 0;
 	}
 	case WM_LBUTTONDOWN:
+		if (page_modal_depth)
+			return 0;
 		if (!finish_form_edit(window, 1))
 			return 0;
 		SetFocus(window);
@@ -2010,6 +2719,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_CLOSE: {
 		DWORD error;
 
+		if (page_modal_depth) {
+			deferred_close = 1;
+			return 0;
+		}
 		finish_form_edit(window, 0);
 		ce_ras_check(&dial_link, &error);
 		if (dial_link.owned && !dial_link.hanging_up &&
@@ -2018,18 +2731,40 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			ce_ras_disconnect(&dial_link);
 		break;
 	}
-	case WM_DESTROY:
+	case WM_DESTROY: {
+		int tab, image;
+
 		KillTimer(window, ACTIVITY_TIMER);
 		free(network_profiles);
 		ce_library_close(library);
+		if (settings.keep_cookies)
+			ce_cookie_save(cookies, 0);
 		ce_cookie_free(cookies);
 		ce_http_close(pending_request);
-		ce_http_close(displayed_request);
+		ce_alternate_close(alternate_pending);
+		ce_download_cancel(&download);
+		clear_displayed_response();
+		ce_stylesheets_close(stylesheets);
 		clear_images();
+		for (tab = 0; tab < tab_count; ++tab) {
+			struct browser_tab *parked = &tabs[tab];
+
+			for (image = 0; image < CE_PAGE_IMAGE_LIMIT; ++image) {
+				if (parked->bitmaps[image])
+					DeleteObject(parked->bitmaps[image]);
+			}
+			ce_http_close(parked->response);
+			ce_alternate_close(parked->alternate);
+			ce_stylesheets_close(parked->stylesheets);
+			ce_close_page(parked->page);
+		}
+		ce_http_disconnect_idle();
+		ce_http_clear_auth();
 		ce_tls_shutdown();
 		ce_close_page(page);
 		PostQuitMessage(0);
 		return 0;
+	}
 	}
 	return DefWindowProc(window, message, wparam, lparam);
 }
@@ -2053,6 +2788,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	ce_tls_adopt_install_seed();
 	browser_instance = instance;
 	library = ce_library_open();
+	ce_state_read(CE_STATE_SETTINGS, &settings, sizeof(settings));
+	if (settings.proxy[sizeof(settings.proxy) - 1] || !ce_http_set_proxy(settings.proxy))
+		memset(settings.proxy, 0, sizeof(settings.proxy));
+	if (settings.save_history)
+		ce_history_load(&recent_history);
+	if (settings.keep_cookies)
+		cookies = ce_cookie_load();
 	layout.lfHeight = -12;
 	layout.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
 	memcpy(layout.lfFaceName, L"Courier New", sizeof(L"Courier New"));
@@ -2152,7 +2894,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 			    (GetKeyState(VK_CONTROL) < 0 &&
 			     (message.wParam == 'B' || message.wParam == 'D' ||
 			      message.wParam == 'H' || message.wParam == 'L' || message.wParam == 'O' ||
-			      message.wParam == 'S' || message.wParam == VK_LEFT || message.wParam == VK_RIGHT))) {
+			      message.wParam == 'S' || message.wParam == 'T' || message.wParam == 'W' ||
+			      message.wParam == VK_LEFT || message.wParam == VK_RIGHT))) {
 				SendMessage(window, WM_KEYDOWN, message.wParam, message.lParam);
 				continue;
 			}

@@ -11,6 +11,8 @@ void *memset(void *dst, int c, size_t len);
 int memcmp(const void *a, const void *b, size_t len);
 void *memchr(const void *s, int c, size_t len);
 size_t strlen(const char *s);
+size_t strcspn(const char *s, const char *reject);
+size_t strspn(const char *s, const char *accept);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
 char *strcpy(char *dst, const char *src);

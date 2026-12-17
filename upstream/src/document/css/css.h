@@ -7,6 +7,10 @@ extern "C" {
 #endif
 
 struct css_stylesheet;
+
+#ifdef CONFIG_OS_WINCE
+#define CSS_CE_MEDIA "screen,handheld,tty"
+#endif
 struct module;
 struct uri;
 

@@ -5,6 +5,7 @@
 #define CONFIG_UTF8 1
 #define CONFIG_CE_OFFLINE 1
 #define CONFIG_CE_GZIP 1
+#define CONFIG_CSS 1
 #define CONFIG_FASTMEM 1
 #define CONFIG_SMALL 1
 

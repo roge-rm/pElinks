@@ -33,6 +33,7 @@ EXPORTS
     GetDC @248 NONAME
     GetDlgItem @255 NONAME
     GetFileAttributesW @262 NONAME
+    GetFileInformationByHandle @263 NONAME
     GetFileSize @264 NONAME
     GetFocus @266 NONAME
     GetKeyState @271 NONAME

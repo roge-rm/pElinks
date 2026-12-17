@@ -1412,7 +1412,11 @@ supports_html_media_attr(const char *media)
 	if (media == NULL || *media == '\0')
 		return 1;
 
+#ifdef CONFIG_OS_WINCE
+	optstr = CSS_CE_MEDIA;
+#else
 	optstr = get_opt_str("document.css.media", NULL);
+#endif
 
 	while (*media != '\0') {
 		const char *beg, *end;

@@ -28,9 +28,17 @@ struct ce_http_wire {
 	int interim_count;
 	int remaining;
 	int body_limit;
+	int received;
 	int status;
 	int done;
 	int gzip;
+	int tunnel;
+	int reusable;
+	int trailing;
+	int streamed;
+	enum ce_http_error (*begin_body)(void *, char *, int, int, int *, int *);
+	enum ce_http_error (*write_body)(void *, const char *, int);
+	void *body_context;
 };
 
 int ce_http_wire_start(struct ce_http_wire *wire, int body_limit);

@@ -17,6 +17,7 @@
 #include "util/string.h"
 
 #include "browser_form.h"
+#include "browser_styles.h"
 #include "library.h"
 
 #include "document.h"
@@ -108,7 +109,8 @@ static void locate_inline_images(struct ce_page *page)
 }
 
 struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length,
-			       int width, int height, int show_images)
+			       int width, int height, int show_images, int use_css,
+			       struct ce_stylesheets *stylesheets)
 {
 	struct ce_page *page = calloc(1, sizeof(*page));
 	struct document_options options = { 0 };
@@ -141,6 +143,13 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	options.default_color.image_link = 0x000080;
 	options.framename = "";
 	options.dump = 1;
+	options.css_enable = use_css != 0;
+	if (use_css && stylesheets) {
+		options.css_import = 1;
+		options.stylesheet_context = stylesheets;
+		options.get_stylesheet = ce_stylesheets_get;
+		ce_stylesheets_begin_render(stylesheets);
+	}
 	options.image_link.display_style = 2;
 	options.image_link.label_maxlen = 64;
 	if (show_images) {
@@ -387,6 +396,10 @@ static void draw_form(struct ce_page *page, const struct el_form_control *contro
 	case FC_PASSWORD:
 		owned = ce_page_form_text(page, control);
 		text = owned ? owned : "";
+		break;
+	case FC_FILE:
+		text = ce_form_text_edited(page->edits, control);
+		text = text ? ce_form_file_name(text) : "Choose file...";
 		break;
 	default:
 		return;

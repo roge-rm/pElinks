@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <string.h>
 
 #include "elinks.h"
@@ -55,6 +56,34 @@ static int response_status(const char *header, int length)
 	return status >= 100 && status <= 599 ? status : 0;
 }
 
+static int connection_has_token(char *header, const char *token)
+{
+	size_t size = strlen(token);
+	char *next;
+	char *value;
+
+	while ((value = parse_header(header, "Connection", &next)) != NULL) {
+		const char *part = value;
+
+		while (*part) {
+			size_t length;
+
+			part += strspn(part, ", \t");
+			length = strcspn(part, ", \t");
+			if (length == size && !c_strncasecmp(part, token, size)) {
+				mem_free(value);
+				return 1;
+			}
+			part += length;
+		}
+		mem_free(value);
+		if (!next)
+			break;
+		header = next;
+	}
+	return 0;
+}
+
 static enum ce_http_error read_header(struct ce_http_wire *wire)
 {
 	char *encoding;
@@ -73,7 +102,7 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 		wire->header_length = 0;
 		return CE_HTTP_OK;
 	}
-	if (wire->status == 204 || wire->status == 205 || wire->status == 304) {
+	if (wire->tunnel || wire->status == 204 || wire->status == 205 || wire->status == 304) {
 		wire->done = 1;
 		return CE_HTTP_OK;
 	}
@@ -102,21 +131,34 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 		error = CE_HTTP_BAD_RESPONSE;
 	mem_free_if(duplicate);
 
-	if (!error && transfer) {
-		if (c_strcasecmp(transfer, "chunked"))
-			error = CE_HTTP_UNSUPPORTED_ENCODING;
-		else
-			wire->framing = CE_HTTP_CHUNK_LINE;
-	} else if (!error && length) {
-		int parsed = read_size(length, 10, wire->body_limit, &wire->remaining);
+	if (!error && transfer && c_strcasecmp(transfer, "chunked"))
+		error = CE_HTTP_UNSUPPORTED_ENCODING;
+	if (!error && length) {
+		int parsed = read_size(length, 10, INT_MAX, &wire->remaining);
 
 		if (parsed <= 0)
 			error = parsed < 0 ? CE_HTTP_TOO_LARGE : CE_HTTP_BAD_RESPONSE;
+	}
+	if (!error && wire->status < 300 && wire->begin_body)
+		error = wire->begin_body(wire->body_context, wire->header, wire->status,
+					 wire->gzip, &wire->body_limit, &wire->streamed);
+	if (!error && wire->streamed && (!wire->write_body || wire->gzip))
+		error = CE_HTTP_BAD_RESPONSE;
+	if (!error && length && wire->remaining > wire->body_limit)
+		error = CE_HTTP_TOO_LARGE;
+
+	if (!error && transfer) {
+		wire->framing = CE_HTTP_CHUNK_LINE;
+	} else if (!error && length) {
 		wire->framing = CE_HTTP_FIXED_BODY;
-		wire->done = parsed > 0 && !wire->remaining;
-	} else {
+		wire->done = !wire->remaining;
+	} else if (!error) {
 		wire->framing = CE_HTTP_CLOSE_BODY;
 	}
+	if (!error && (length || transfer) &&
+	    !connection_has_token(wire->header, "close") &&
+	    (wire->header[7] == '1' || connection_has_token(wire->header, "keep-alive")))
+		wire->reusable = 1;
 	mem_free_if(transfer);
 	mem_free_if(length);
 	return error;
@@ -146,7 +188,7 @@ static enum ce_http_error read_chunk_line(struct ce_http_wire *wire, char byte)
 		parsed = read_size(wire->line, 16, wire->body_limit, &wire->remaining);
 		if (!parsed)
 			return CE_HTTP_BAD_RESPONSE;
-		if (parsed < 0 || wire->remaining > wire->body_limit - wire->body.length)
+		if (parsed < 0 || wire->remaining > wire->body_limit - wire->received)
 			return CE_HTTP_TOO_LARGE;
 		wire->framing = wire->remaining ? CE_HTTP_CHUNK_BODY : CE_HTTP_TRAILER;
 	}
@@ -163,9 +205,17 @@ int ce_http_wire_start(struct ce_http_wire *wire, int body_limit)
 	wire->trailer_length = 0;
 	wire->interim_count = 0;
 	wire->remaining = 0;
+	wire->received = 0;
 	wire->status = 0;
 	wire->done = 0;
 	wire->gzip = 0;
+	wire->tunnel = 0;
+	wire->reusable = 0;
+	wire->trailing = 0;
+	wire->streamed = 0;
+	wire->begin_body = NULL;
+	wire->write_body = NULL;
+	wire->body_context = NULL;
 	return init_string(&wire->body) != NULL;
 }
 
@@ -204,10 +254,16 @@ enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data
 		case CE_HTTP_CLOSE_BODY:
 			count = wire->framing == CE_HTTP_CLOSE_BODY || length < wire->remaining
 				? length : wire->remaining;
-			if (count > wire->body_limit - wire->body.length)
+			if (count > wire->body_limit - wire->received)
 				return CE_HTTP_TOO_LARGE;
-			if (!add_bytes_to_string(&wire->body, data, count))
+			if (wire->streamed) {
+				error = wire->write_body(wire->body_context, data, count);
+				if (error)
+					return error;
+			} else if (!add_bytes_to_string(&wire->body, data, count)) {
 				return CE_HTTP_NO_MEMORY;
+			}
+			wire->received += count;
 			if (wire->framing != CE_HTTP_CLOSE_BODY && !(wire->remaining -= count)) {
 				if (wire->framing == CE_HTTP_FIXED_BODY) {
 					wire->done = 1;
@@ -220,6 +276,10 @@ enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data
 		}
 		data += count;
 		length -= count;
+	}
+	if (wire->done && length) {
+		wire->trailing = 1;
+		wire->reusable = 0;
 	}
 	return error;
 }

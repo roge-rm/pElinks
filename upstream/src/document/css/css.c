@@ -26,6 +26,7 @@
 #include "viewer/text/draw.h"
 
 
+#ifndef CONFIG_OS_WINCE
 union option_info css_options_info[] = {
 	INIT_OPT_TREE("document", N_("Cascading Style Sheets"),
 		"css", OPT_SORT,
@@ -72,6 +73,7 @@ union option_info css_options_info[] = {
 
 	NULL_OPTION_INFO,
 };
+#endif
 
 
 /** Check whether ELinks claims to support a specific CSS media type.
@@ -132,6 +134,7 @@ supports_css_media_type(const char *optstr,
 	return 0;
 }
 
+#ifndef CONFIG_OS_WINCE
 void
 import_css(struct css_stylesheet *css, struct uri *uri)
 {
@@ -258,3 +261,4 @@ struct module css_module = struct_module(
 	/* done: */		done_css,
 	/* getname: */	NULL
 );
+#endif

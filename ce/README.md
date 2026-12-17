@@ -36,13 +36,44 @@ Remote Networking profile. Escape stops dialling or loading.
 Browse opens the history, bookmarks, Find and Save Page controls.
 Ctrl+D adds a bookmark, Ctrl+B opens bookmarks and Ctrl+H opens history.
 Press / or Ctrl+F to search the page and F3 for the next match. Ctrl+S saves
-the current web response. Bookmarks and the last successful dial
-profile are stored under `\My Documents\pElinks`. Browser history and
-cookies last for the current session. A form can submit with GET or
-URL-encoded POST. HTTP responses and downloads can be up to 512 KB
-after decompression. The title shows the bytes received during a
-transfer. If the response exceeds the rendering budget, pElinks
-keeps the page already open.
+the current web response. Browse > Bookmarks imports and exports XBEL.
+There is room for 24 bookmarks. Imported folders are flattened into
+the bookmark list.
+
+Use Ctrl+T to open a tab and Ctrl+W to close it. Choose Browse > Tabs >
+Switch to pick an open tab. Up to three tabs keep their own page and Back
+and Forward lists. Only the active tab loads pages.
+
+In Browse > Settings, set an HTTP proxy with a host or `host:port`. The
+default port is 8080. Leave the field empty to connect directly.
+Use a proxy that allows connections without signing in. HTTPS sites use
+the proxy's CONNECT tunnel. pElinks prompts for HTTP Basic sign-in when a
+site requests it and keeps the credentials for the session.
+
+Browse > Settings can save the 16 most recently visited pages and keep
+cookies with an expiry date. Both options start off. Use Clear History
+or Clear Cookies to remove the saved data and clear the current lists.
+Settings, saved browser data, bookmarks and the last dial profile are
+stored under `\My Documents\pElinks`.
+
+Forms support GET, URL-encoded POST and multipart uploads. Choose a file
+in the form, then submit it. The whole upload can be up to 128 KiB.
+Web pages and gzip-encoded downloads can be up to 512 KiB after
+decompression. Other HTTP downloads are saved to your chosen location as
+they arrive, up to 16 MiB. The title shows the bytes received. If a
+page exceeds the rendering budget, pElinks keeps the page already open.
+
+Choose Browse > Settings > Use Page Styles for basic CSS, including
+hidden elements. Load External Stylesheets allows up to four additional
+requests of up to 48 KiB each. Both are off by default.
+
+Open a `gopher://` or `gemini://` address to browse those services over
+the current connection. The HTTP proxy setting applies to web addresses.
+Gopher and Gemini responses can be up to 256 KiB.
+Gemini uses the private seed and remembers the first valid server
+certificate for a host and port. pElinks stops if that certificate changes.
+Use Browse > Settings > Clear Gemini Trust after checking a certificate
+change with the capsule operator. Gemini client certificates are unsupported.
 
 Choose Browse > Show Images to load pictures below their labels. This
 is off when pElinks starts. Images load one at a time after the text.

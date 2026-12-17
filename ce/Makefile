@@ -12,6 +12,8 @@ CE_CPP = cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute \
 	-Ice/compat -Ice/build-tools/libc -Ice -I$(ELINKS_SRC) -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP
 
 ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/parser.c \
+	document/css/apply.c document/css/css.c document/css/parser.c document/css/property.c \
+	document/css/scanner.c document/css/stylesheet.c document/css/value.c \
 	document/docdata.c document/document.c document/format.c document/forms.c \
 	document/options.c document/refresh.c document/renderer.c \
 	document/html/frames.c document/html/iframes.c document/html/parse-meta-refresh.c \
@@ -20,13 +22,14 @@ ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/pa
 	intl/charsets.c intl/width.c \
 	protocol/date.c protocol/header.c protocol/protocol.c protocol/uri.c \
 	terminal/color.c util/base64.c util/color.c util/conv.c util/hash.c \
-	util/memlist.c util/snprintf.c util/string.c util/time.c)
+	util/memlist.c util/scanner.c util/snprintf.c util/string.c util/time.c)
 ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
 NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
-	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj browser_save.obj)
+	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj \
+	browser_save.obj browser_state.obj browser_xbel.obj)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
-	ce/browser_cookie.c ce/browser_form.c ce/image_decode.c)
+	ce/alternate.c ce/browser_cookie.c ce/browser_form.c ce/browser_styles.c ce/image_decode.c)
 CONVERTER = ce/build-tools/c99to89.py
 
 .DEFAULT_GOAL := all

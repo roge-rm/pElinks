@@ -1,6 +1,6 @@
 [Version]
 Signature="$Windows NT$"
-Provider="pElinks"
+Provider="rmrf"
 CESignature="$Windows CE$"
 
 [CEStrings]

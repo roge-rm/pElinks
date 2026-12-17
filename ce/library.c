@@ -23,6 +23,11 @@ struct ce_library {
 	struct library_data data;
 };
 
+struct ce_library_import {
+	struct ce_library *library;
+	struct library_data *data;
+};
+
 struct library_header {
 	DWORD magic;
 	DWORD checksum;
@@ -165,34 +170,49 @@ static struct library_data *copy_data(const struct ce_library *library)
 	return copy;
 }
 
+static unsigned int bookmark_index(const struct library_data *data, const char *url)
+{
+	unsigned int index;
+
+	for (index = 0; index < data->count; ++index) {
+		if (!strcmp(data->bookmarks[index].url, url))
+			break;
+	}
+	return index;
+}
+
+static void set_bookmark(struct library_data *data, unsigned int index, const char *url, const char *title)
+{
+	struct bookmark *bookmark = &data->bookmarks[index];
+
+	memset(bookmark, 0, sizeof(*bookmark));
+	strcpy(bookmark->url, url);
+	strcpy(bookmark->title, title);
+	if (index == data->count)
+		++data->count;
+}
+
+static int valid_bookmark(const char *url, const char *title)
+{
+	return url && *url && strlen(url) < CE_LIBRARY_URL_SIZE &&
+		title && strlen(title) < CE_LIBRARY_TITLE_SIZE;
+}
+
 int ce_library_add(struct ce_library *library, const char *url, const char *title)
 {
 	struct library_data *copy;
-	struct bookmark *bookmark;
 	unsigned int index;
-	size_t length;
 	int success;
 
-	if (!library || !url || !*url || strlen(url) >= CE_LIBRARY_URL_SIZE ||
-	    !title || strlen(title) >= CE_LIBRARY_TITLE_SIZE)
+	if (!library || !valid_bookmark(url, title))
 		return 0;
-	for (index = 0; index < library->data.count; ++index) {
-		if (!strcmp(library->data.bookmarks[index].url, url))
-			break;
-	}
+	index = bookmark_index(&library->data, url);
 	if (index == CE_BOOKMARK_LIMIT)
 		return 0;
 	copy = copy_data(library);
 	if (!copy)
 		return 0;
-	bookmark = &copy->bookmarks[index];
-	memset(bookmark, 0, sizeof(*bookmark));
-	length = strlen(url);
-	memcpy(bookmark->url, url, length);
-	length = strlen(title);
-	memcpy(bookmark->title, title, length);
-	if (index == copy->count)
-		++copy->count;
+	set_bookmark(copy, index, url, title);
 	success = save(library, copy);
 	free(copy);
 	return success;
@@ -236,5 +256,48 @@ int ce_library_set_profile(struct ce_library *library, const char *name)
 	memcpy(copy->profile, name, strlen(name));
 	success = save(library, copy);
 	free(copy);
+	return success;
+}
+
+struct ce_library_import *ce_library_import_begin(struct ce_library *library)
+{
+	struct ce_library_import *batch;
+
+	if (!library)
+		return NULL;
+	batch = malloc(sizeof(*batch));
+	if (!batch)
+		return NULL;
+	batch->library = library;
+	batch->data = copy_data(library);
+	if (!batch->data) {
+		free(batch);
+		return NULL;
+	}
+	return batch;
+}
+
+int ce_library_import_add(struct ce_library_import *batch, const char *url, const char *title)
+{
+	unsigned int index;
+
+	if (!valid_bookmark(url, title))
+		return -1;
+	index = bookmark_index(batch->data, url);
+	if (index < batch->data->count)
+		return 0;
+	if (index == CE_BOOKMARK_LIMIT)
+		return -1;
+	set_bookmark(batch->data, index, url, title);
+	return 1;
+}
+
+int ce_library_import_end(struct ce_library_import *batch, int commit)
+{
+	int success = !commit || batch->data->count == batch->library->data.count ||
+		save(batch->library, batch->data);
+
+	free(batch->data);
+	free(batch);
 	return success;
 }

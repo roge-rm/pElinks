@@ -43,9 +43,12 @@ and for getting online over infrared PPP.
   text field to edit it, then press Tab to save or Escape to cancel.
 - Use Up and Down to scroll. Left and Right go Back and Forward.
 - Choose **Browse** for history, bookmarks, Find, **Save Page** and **Show Images**.
+- Press Ctrl+T to open a tab and Ctrl+W to close it. Switch tabs from the Browse menu.
+- Use **Browse > Settings** for a proxy, saved history, persistent cookies and basic page styles.
 - Press Escape to stop loading.
 
-HTTPS uses TLS 1.2 and 1.3 on the 360LX.
+HTTPS uses TLS 1.2 and 1.3 on the 360LX. You can also open Gopher menus
+and Gemini capsules.
 
 pElinks is a text browser for local HTML and sites that serve HTML
 directly. The CE build leaves out JavaScript. Turn on **Show Images**

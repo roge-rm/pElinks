@@ -20,6 +20,7 @@
 #include "bfu/menu.h"
 #include "document/css/apply.h"
 #include "document/css/css.h"
+#include "document/css/parser.h"
 #include "document/css/stylesheet.h"
 #include "document/html/frames.h"
 #include "document/html/parse-meta-refresh.h"
@@ -291,11 +292,33 @@ import_css_stylesheet(struct css_stylesheet *css, struct uri *base_uri,
 
 	if (!uri) return;
 
+#ifdef CONFIG_OS_WINCE
+	if (html_context->options->get_stylesheet &&
+	    css->import_level < sizeof_array(html_context->css_import_stack)) {
+		int i, length;
+		struct uri *resolved;
+		char *source = html_context->options->get_stylesheet(
+			html_context->options->stylesheet_context, uri, &length, &resolved);
+
+		if (source) {
+			for (i = 0; i < css->import_level; ++i) {
+				if (compare_uri(html_context->css_import_stack[i], resolved, URI_BASE))
+					break;
+			}
+			if (i == css->import_level) {
+				html_context->css_import_stack[css->import_level++] = resolved;
+				css_parse_stylesheet(css, resolved, source, source + length);
+				--css->import_level;
+			}
+		}
+	}
+#else
 	/* Request the imported stylesheet as part of the document ... */
 	html_context->special_f(html_context, SP_STYLESHEET, uri);
 
 	/* ... and then attempt to import from the cache. */
 	import_css(css, uri);
+#endif
 
 	done_uri(uri);
 }
@@ -934,9 +957,11 @@ init_html_parser(struct uri *uri, struct document *document,
 	do {
 		html_context->css_styles.import_data = html_context;
 
+#ifndef CONFIG_OS_WINCE
 		if (options->css_enable)
 			mirror_css_stylesheet(&default_stylesheet,
 				&html_context->css_styles);
+#endif
 	} while (0);
 #endif
 

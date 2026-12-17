@@ -1,17 +1,23 @@
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "elinks.h"
 
 #include "document/forms.h"
 #include "intl/charsets.h"
+#include "util/snprintf.h"
 #include "util/string.h"
 
 #include "browser_form.h"
+#include "compat/stdlib_extra.h"
 
 #define EDIT_LIMIT 64
 #define FIELD_LIMIT 1024
 #define FORM_LIMIT 8192
+
+/* The native reader opens the Unicode path and enforces the remaining limit. */
+int ce_browser_upload_read(const char *path, unsigned int limit, char **data, unsigned int *length);
 
 struct ce_form_edit {
 	struct ce_form_edit *next;
@@ -174,9 +180,128 @@ static int append_field(struct string *out, const char *name, const char *value)
 		add_char_to_string(out, '=') && encode(out, value) && out->length <= FORM_LIMIT;
 }
 
+int ce_form_file_supported(const struct el_form_control *control)
+{
+	return control->type == FC_FILE && control->form &&
+		control->form->method == FORM_METHOD_POST_MP && control->name && *control->name;
+}
+
+const char *ce_form_file_name(const char *path)
+{
+	const char *name = path;
+
+	for (; *path; ++path) {
+		if (*path == '\\' || *path == '/')
+			name = path + 1;
+	}
+	return name;
+}
+
+struct multipart {
+	char boundary[48];
+	enum ce_form_upload_error error;
+};
+
+static int append_part(struct string *out, struct multipart *form, const char *data, unsigned int length)
+{
+	if (length > (unsigned int)(CE_FORM_UPLOAD_LIMIT - out->length)) {
+		form->error = CE_FORM_UPLOAD_TOO_LARGE;
+		return 0;
+	}
+	return add_bytes_to_string(out, data, length) != NULL;
+}
+
+static int append_parameter(struct string *out, struct multipart *form, const char *value)
+{
+	for (; *value; ++value) {
+		const char *escape = NULL;
+
+		switch (*value) {
+		case '\r': escape = "%0D"; break;
+		case '\n': escape = "%0A"; break;
+		case '"': escape = "%22"; break;
+		case '\\': escape = "%5C"; break;
+		}
+		if (!append_part(out, form, escape ? escape : value, escape ? 3 : 1))
+			return 0;
+	}
+	return 1;
+}
+
+static int no_boundary(const char *data, unsigned int length, const char *boundary)
+{
+	unsigned int boundary_length = strlen(boundary);
+	unsigned int index;
+
+	for (index = 0; index + boundary_length <= length; ++index) {
+		if (data[index] == boundary[0] && !memcmp(data + index, boundary, boundary_length))
+			return 0;
+	}
+	return 1;
+}
+
+static int append_field_text(struct string *out, struct multipart *form, const char *value)
+{
+	while (*value) {
+		const char *end = value + strcspn(value, "\r\n");
+
+		if (!append_part(out, form, value, end - value))
+			return 0;
+		if (!*end)
+			return 1;
+		value = end + 1;
+		if (*end == '\r' && *value == '\n')
+			++value;
+		if (!append_part(out, form, "\r\n", 2))
+			return 0;
+	}
+	return 1;
+}
+
+static int append_multipart(struct string *out, struct multipart *form,
+			    const char *name, const char *value, const char *path)
+{
+	static const char disposition[] = "\r\nContent-Disposition: form-data; name=\"";
+	static const char file_type[] = "\"\r\nContent-Type: application/octet-stream\r\n\r\n";
+
+	if (!append_part(out, form, "--", 2) ||
+	    !append_part(out, form, form->boundary, strlen(form->boundary)) ||
+	    !append_part(out, form, disposition, sizeof(disposition) - 1) ||
+	    !append_parameter(out, form, name))
+		return 0;
+	if (path) {
+		char *bytes = NULL;
+		unsigned int length = 0;
+		int success;
+
+		if (!append_part(out, form, "\"; filename=\"", 13) ||
+		    !append_parameter(out, form, ce_form_file_name(path)) ||
+		    !append_part(out, form, file_type, sizeof(file_type) - 1))
+			return 0;
+		if (*path) {
+			int read = ce_browser_upload_read(path, CE_FORM_UPLOAD_LIMIT - out->length,
+							 &bytes, &length);
+
+			if (read != 1) {
+				form->error = read == -2 ? CE_FORM_UPLOAD_TOO_LARGE : CE_FORM_UPLOAD_UNREADABLE;
+				return 0;
+			}
+		}
+		success = !length || (no_boundary(bytes, length, form->boundary) &&
+				      append_part(out, form, bytes, length));
+		free(bytes);
+		if (!success)
+			return 0;
+	} else if (!no_boundary(value, strlen(value), form->boundary) ||
+		   !append_part(out, form, "\"\r\n\r\n", 5) || !append_field_text(out, form, value)) {
+		return 0;
+	}
+	return append_part(out, form, "\r\n", 2);
+}
+
 static int add_control(struct string *out, const struct ce_form_edit *edits,
 		       const struct el_form_control *item, const struct el_form_control *submit,
-		       struct conv_table *table)
+		       struct conv_table *table, struct multipart *multipart)
 {
 	const struct ce_form_edit *edit;
 	const char *value = item->default_value ? item->default_value : "";
@@ -196,7 +321,12 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	case FC_IMAGE:
 		return 1;
 	case FC_FILE:
-		return 0;
+		edit = find_edit(edits, item);
+		if (multipart)
+			return append_multipart(out, multipart, item->name, NULL,
+						edit && edit->text ? edit->text : "");
+		value = "";
+		break;
 	case FC_CHECKBOX:
 	case FC_RADIO:
 		if (!ce_form_state(edits, item))
@@ -223,7 +353,8 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	default:
 		break;
 	}
-	success = append_field(out, item->name, value);
+	success = multipart ? append_multipart(out, multipart, item->name, value, NULL) :
+		append_field(out, item->name, value);
 	free(encoded);
 	return success;
 }
@@ -256,28 +387,56 @@ int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_contro
 	struct form *form = submit->form;
 	struct string fields;
 	struct conv_table *table;
+	struct multipart multipart;
+	struct multipart *parts = NULL;
 	int success = 0;
 
-	result->url = result->body = NULL;
+	memset(result, 0, sizeof(*result));
 	if (!form || !form->action ||
-	    (form->method != FORM_METHOD_GET && form->method != FORM_METHOD_POST) ||
+	    (form->method != FORM_METHOD_GET && form->method != FORM_METHOD_POST &&
+	     form->method != FORM_METHOD_POST_MP) ||
 	    !init_string(&fields))
 		return 0;
+	if (form->method == FORM_METHOD_POST_MP) {
+		static unsigned long next_boundary;
+
+		parts = &multipart;
+		multipart.error = CE_FORM_UPLOAD_OK;
+		snprintf(multipart.boundary, sizeof(multipart.boundary),
+			 "----pElinksFormBoundary%08lx", ++next_boundary);
+	}
 	table = get_translation_table(get_cp_index("UTF-8"), codepage);
 	foreach (item, form->items) {
-		if (!add_control(&fields, edits, item, submit, table))
+		if (!add_control(&fields, edits, item, submit, table, parts))
 			goto done;
 	}
 	if (form->method == FORM_METHOD_GET) {
 		success = submit_get(form->action, &fields, result);
 	} else {
+		if (parts) {
+			char type[96];
+
+			if (!append_part(&fields, parts, "--", 2) ||
+			    !append_part(&fields, parts, parts->boundary, strlen(parts->boundary)) ||
+			    !append_part(&fields, parts, "--\r\n", 4))
+				goto done;
+			snprintf(type, sizeof(type), "multipart/form-data; boundary=%s", parts->boundary);
+			result->content_type = stracpy(type);
+			if (!result->content_type)
+				goto done;
+		}
 		result->url = stracpy(form->action);
 		if (result->url) {
 			result->body = fields.source;
+			result->body_length = fields.length;
 			return 1;
 		}
+		free(result->content_type);
+		result->content_type = NULL;
 	}
 done:
+	if (parts)
+		result->upload_error = parts->error;
 	done_string(&fields);
 	return success;
 }
@@ -286,5 +445,6 @@ void ce_form_submission_free(struct ce_form_submission *submission)
 {
 	free(submission->url);
 	free(submission->body);
-	submission->url = submission->body = NULL;
+	free(submission->content_type);
+	memset(submission, 0, sizeof(*submission));
 }

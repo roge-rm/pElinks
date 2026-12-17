@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 struct session;
+struct uri;
 
 /** Active link coloring options */
 struct active_link_options_colors {
@@ -67,6 +68,8 @@ struct document_options {
 #ifdef CONFIG_OS_WINCE
 	void *inline_image_context;
 	char *(*add_inline_image)(void *context, char *url, int columns, int rows);
+	void *stylesheet_context;
+	char *(*get_stylesheet)(void *context, struct uri *url, int *length, struct uri **base);
 #endif
 
 	/** @name The default (fallback) colors.

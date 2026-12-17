@@ -5,9 +5,20 @@ struct ce_form_edit;
 struct el_form_control;
 struct form;
 
+#define CE_FORM_UPLOAD_LIMIT (128 * 1024)
+
+enum ce_form_upload_error {
+	CE_FORM_UPLOAD_OK,
+	CE_FORM_UPLOAD_TOO_LARGE,
+	CE_FORM_UPLOAD_UNREADABLE
+};
+
 struct ce_form_submission {
 	char *url;
 	char *body;
+	unsigned int body_length;
+	char *content_type;
+	enum ce_form_upload_error upload_error;
 };
 
 const char *ce_form_text_edited(const struct ce_form_edit *edits, const struct el_form_control *control);
@@ -17,7 +28,10 @@ int ce_form_set_text(struct ce_form_edit **edits, const struct el_form_control *
 int ce_form_set_state(struct ce_form_edit **edits, const struct el_form_control *control, int state);
 void ce_form_reset(struct ce_form_edit **edits, const struct form *form);
 
-/* A non-NULL body, including an empty string, is a URL-encoded POST. */
+int ce_form_file_supported(const struct el_form_control *control);
+const char *ce_form_file_name(const char *path);
+
+/* A non-NULL body, including an empty string, is a POST. */
 int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_control *submit,
 		   int codepage, struct ce_form_submission *result);
 void ce_form_submission_free(struct ce_form_submission *submission);

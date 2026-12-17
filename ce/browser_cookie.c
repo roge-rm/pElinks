@@ -9,6 +9,7 @@
 #include "util/string.h"
 
 #include "browser_cookie.h"
+#include "browser_state.h"
 
 #define COOKIE_COUNT 20
 #define COOKIE_HOST_SIZE 254
@@ -32,9 +33,14 @@ struct ce_cookie {
 	enum cookie_policy policy;
 };
 
-struct ce_cookie_jar {
+struct cookie_data {
 	struct ce_cookie cookies[COOKIE_COUNT];
 	int count;
+};
+
+struct ce_cookie_jar {
+	struct cookie_data saved;
+	int dirty;
 };
 
 static int is_name(const char *pos, const char *end)
@@ -208,9 +214,12 @@ static int parse(struct ce_cookie *cookie, const struct uri *uri, char *source, 
 
 static void remove_cookie(struct ce_cookie_jar *jar, int index)
 {
-	--jar->count;
-	memmove(jar->cookies + index, jar->cookies + index + 1,
-		(jar->count - index) * sizeof(*jar->cookies));
+	struct cookie_data *data = &jar->saved;
+
+	--data->count;
+	memmove(data->cookies + index, data->cookies + index + 1,
+		(data->count - index) * sizeof(*data->cookies));
+	jar->dirty = 1;
 }
 
 static void apply(struct ce_cookie_jar **jar_ptr, const struct uri *uri, char *value, time_t now)
@@ -229,26 +238,28 @@ static void apply(struct ce_cookie_jar **jar_ptr, const struct uri *uri, char *v
 	}
 
 	if (uri->protocol != PROTOCOL_HTTPS) {
-		for (i = 0; i < jar->count; ++i) {
-			const struct ce_cookie *original = &jar->cookies[i];
+		for (i = 0; i < jar->saved.count; ++i) {
+			const struct ce_cookie *original = &jar->saved.cookies[i];
 
 			if (original->secure && (!original->expires || original->expires > now) &&
 			    matches_host(original, uri) && !strcmp(original->name, cookie.name))
 				return;
 		}
 	}
-	for (i = 0; i < jar->count; ++i) {
-		if (matches_host(&jar->cookies[i], uri) && !strcmp(jar->cookies[i].name, cookie.name) &&
-		    !strcmp(jar->cookies[i].path, cookie.path)) {
+	for (i = 0; i < jar->saved.count; ++i) {
+		if (matches_host(&jar->saved.cookies[i], uri) &&
+		    !strcmp(jar->saved.cookies[i].name, cookie.name) &&
+		    !strcmp(jar->saved.cookies[i].path, cookie.path)) {
 			remove_cookie(jar, i);
 			break;
 		}
 	}
 	if (cookie.expires && cookie.expires <= now)
 		return;
-	if (jar->count == COOKIE_COUNT)
+	if (jar->saved.count == COOKIE_COUNT)
 		remove_cookie(jar, 0);
-	jar->cookies[jar->count++] = cookie;
+	jar->saved.cookies[jar->saved.count++] = cookie;
+	jar->dirty = 1;
 }
 
 void ce_cookie_receive(struct ce_cookie_jar **jar, const struct uri *uri, char *headers)
@@ -284,8 +295,8 @@ int ce_cookie_add_header(const struct ce_cookie_jar *jar, const struct uri *uri,
 
 	if (!jar)
 		return 1;
-	for (i = 0; i < jar->count; ++i) {
-		const struct ce_cookie *cookie = &jar->cookies[i];
+	for (i = 0; i < jar->saved.count; ++i) {
+		const struct ce_cookie *cookie = &jar->saved.cookies[i];
 
 		if ((cookie->expires && cookie->expires <= now) ||
 		    (cookie->secure && uri->protocol != PROTOCOL_HTTPS) ||
@@ -305,4 +316,55 @@ int ce_cookie_add_header(const struct ce_cookie_jar *jar, const struct uri *uri,
 void ce_cookie_free(struct ce_cookie_jar *jar)
 {
 	free(jar);
+}
+
+struct ce_cookie_jar *ce_cookie_load(void)
+{
+	struct ce_cookie_jar *jar = calloc(1, sizeof(*jar));
+	time_t now = time(NULL);
+	int i;
+
+	if (!jar)
+		return NULL;
+	if (!ce_state_read(CE_STATE_COOKIES, &jar->saved, sizeof(jar->saved)) ||
+	    jar->saved.count < 0 || jar->saved.count > COOKIE_COUNT) {
+		free(jar);
+		return NULL;
+	}
+	for (i = jar->saved.count - 1; i >= 0; --i) {
+		const struct ce_cookie *cookie = &jar->saved.cookies[i];
+
+		if (!cookie->expires || cookie->expires <= now || !cookie->host[0] ||
+		    cookie->host[COOKIE_HOST_SIZE - 1] || cookie->path[0] != '/' ||
+		    cookie->path[COOKIE_PATH_SIZE - 1] || !cookie->name[0] ||
+		    cookie->name[COOKIE_NAME_SIZE - 1] || cookie->value[COOKIE_VALUE_SIZE - 1] ||
+		    cookie->policy < COOKIE_LAX || cookie->policy > COOKIE_NONE)
+			remove_cookie(jar, i);
+	}
+	return jar;
+}
+
+int ce_cookie_save(struct ce_cookie_jar *jar, int force)
+{
+	struct cookie_data *data;
+	time_t now = time(NULL);
+	int i, success;
+
+	if (!jar || (!jar->dirty && !force))
+		return 1;
+	data = calloc(1, sizeof(*data));
+	if (!data)
+		return 0;
+	for (i = 0; i < jar->saved.count; ++i) {
+		const struct ce_cookie *cookie = &jar->saved.cookies[i];
+
+		if (cookie->expires && cookie->expires > now)
+			data->cookies[data->count++] = *cookie;
+	}
+	success = data->count ? ce_state_write(CE_STATE_COOKIES, data, sizeof(*data)) :
+		ce_state_clear(CE_STATE_COOKIES);
+	free(data);
+	if (success)
+		jar->dirty = 0;
+	return success;
 }

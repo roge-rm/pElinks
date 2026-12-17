@@ -9,6 +9,7 @@
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 
+#include "browser_state.h"
 #include "tls.h"
 #include "tls_platform.h"
 
@@ -18,6 +19,7 @@
 #define CE_TLS_SESSION_LIFE (15UL * 60)
 #define CE_TLS_KEY_LENGTH 8
 #define CE_TLS_BUNDLE_MAGIC "PLCA0002"
+#define CE_GEMINI_PIN_LIMIT 32
 
 enum tls_error {
 	TLS_BAD_CLOCK = -100001,
@@ -30,13 +32,17 @@ enum tls_error {
 	TLS_PEER_DATE = -100008,
 	TLS_PEER_CHAIN = -100009,
 	TLS_PEER_TRUNCATED = -100010,
-	TLS_UNAVAILABLE = -100011
+	TLS_UNAVAILABLE = -100011,
+	TLS_GEMINI_CHANGED = -100012,
+	TLS_GEMINI_PIN_STORE = -100013,
+	TLS_GEMINI_PIN_LIMIT = -100014
 };
 
 struct tls_connection {
 	ce_socket socket;
 	char host[254];
 	unsigned short port;
+	int gemini;
 	unsigned char seed[CE_TLS_SEED_SIZE];
 	int used_seed;
 	int bundle_error;
@@ -64,6 +70,18 @@ static struct {
 	unsigned long authenticated_tick;
 	unsigned long certificate_expiry;
 } saved;
+
+struct gemini_pin {
+	char host[254];
+	unsigned short port;
+	unsigned long expiry;
+	unsigned char fingerprint[32];
+};
+
+struct gemini_pins {
+	unsigned int count;
+	struct gemini_pin entries[CE_GEMINI_PIN_LIMIT];
+};
 
 union allocation_header {
 	size_t length;
@@ -456,7 +474,82 @@ static void close_tls(void *context)
 	active = NULL;
 }
 
-static void *open_tls(ce_socket socket, const char *host, unsigned short port, int *error)
+static int store_gemini_pin(const char *host, unsigned short port,
+			    unsigned long date, unsigned long expiry, const unsigned char *fingerprint)
+{
+	struct gemini_pins *pins;
+	struct gemini_pin *pin;
+	unsigned int index;
+	int status = TLS_GEMINI_PIN_STORE;
+
+	pins = calloc(1, sizeof(*pins));
+	if (!pins)
+		return TLS_NO_MEMORY;
+	if (!ce_state_read(CE_STATE_GEMINI, pins, sizeof(*pins)) && ce_state_exists(CE_STATE_GEMINI))
+		goto done;
+	if (pins->count > CE_GEMINI_PIN_LIMIT)
+		goto done;
+	for (index = 0; index < pins->count; ++index) {
+		pin = &pins->entries[index];
+		if (!memchr(pin->host, 0, sizeof(pin->host)))
+			goto done;
+		if (pin->port == port && !strcmp(pin->host, host)) {
+			status = memcmp(pin->fingerprint, fingerprint, sizeof(pin->fingerprint)) ?
+				TLS_GEMINI_CHANGED : date > pin->expiry ? TLS_PEER_DATE : 0;
+			goto done;
+		}
+	}
+	if (pins->count == CE_GEMINI_PIN_LIMIT) {
+		status = TLS_GEMINI_PIN_LIMIT;
+		goto done;
+	}
+	pin = &pins->entries[pins->count++];
+	strcpy(pin->host, host);
+	pin->port = port;
+	pin->expiry = expiry;
+	memcpy(pin->fingerprint, fingerprint, sizeof(pin->fingerprint));
+	if (ce_state_write(CE_STATE_GEMINI, pins, sizeof(*pins)))
+		status = 0;
+
+done:
+	free(pins);
+	return status;
+}
+
+int ce_gemini_clear_pins(void)
+{
+	return ce_state_clear(CE_STATE_GEMINI);
+}
+
+static int authenticate_gemini(struct tls_connection *connection)
+{
+	const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&connection->ssl);
+	uint32_t flags = mbedtls_ssl_get_verify_result(&connection->ssl);
+	unsigned long date = ce_tls_time(NULL);
+	unsigned long expiry;
+	unsigned char fingerprint[32];
+
+	if (!date)
+		return TLS_BAD_CLOCK;
+	if (!peer || flags == (uint32_t)-1)
+		return TLS_PEER_CHAIN;
+	if (flags & MBEDTLS_X509_BADCERT_CN_MISMATCH)
+		return TLS_PEER_HOST;
+	if (flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE))
+		return TLS_PEER_DATE;
+	if (flags & ~MBEDTLS_X509_BADCERT_NOT_TRUSTED)
+		return TLS_PEER_CHAIN;
+	expiry = ce_tls_epoch(peer->valid_to.year, peer->valid_to.mon, peer->valid_to.day,
+			      peer->valid_to.hour, peer->valid_to.min, peer->valid_to.sec);
+	if (date > expiry)
+		return TLS_PEER_DATE;
+	if (mbedtls_sha256(peer->raw.p, peer->raw.len, fingerprint, 0))
+		return TLS_PEER_CHAIN;
+	return store_gemini_pin(connection->host, connection->port, date, expiry, fingerprint);
+}
+
+static void *open_tls_connection(ce_socket socket, const char *host, unsigned short port,
+				 int gemini, int *error)
 {
 	struct tls_connection *connection;
 	unsigned long date = ce_tls_time(NULL);
@@ -470,7 +563,7 @@ static void *open_tls(ce_socket socket, const char *host, unsigned short port, i
 		*error = TLS_BAD_CLOCK;
 		return NULL;
 	}
-	if (!open_bundle()) {
+	if (!gemini && !open_bundle()) {
 		*error = TLS_BAD_BUNDLE;
 		return NULL;
 	}
@@ -483,8 +576,16 @@ static void *open_tls(ce_socket socket, const char *host, unsigned short port, i
 	active = connection;
 	connection->socket = socket;
 	connection->port = port;
+	connection->gemini = gemini;
 	connection->chain_expiry = ~0UL;
 	strcpy(connection->host, host);
+	if (gemini) {
+		char *letter;
+
+		for (letter = connection->host; *letter; ++letter)
+			if (*letter >= 'A' && *letter <= 'Z')
+				*letter += 'a' - 'A';
+	}
 	mbedtls_ssl_init(&connection->ssl);
 	mbedtls_ssl_config_init(&connection->config);
 	mbedtls_ctr_drbg_init(&connection->rng);
@@ -501,26 +602,44 @@ static void *open_tls(ce_socket socket, const char *host, unsigned short port, i
 	if (status)
 		goto failed;
 	mbedtls_ssl_conf_min_tls_version(&connection->config, MBEDTLS_SSL_VERSION_TLS1_2);
-	mbedtls_ssl_conf_authmode(&connection->config, MBEDTLS_SSL_VERIFY_REQUIRED);
-	mbedtls_ssl_conf_ca_cb(&connection->config, lookup_ca, connection);
-	mbedtls_ssl_conf_verify(&connection->config, record_verified_date, connection);
 	mbedtls_ssl_conf_rng(&connection->config, mbedtls_ctr_drbg_random, &connection->rng);
-	mbedtls_ssl_conf_session_tickets(&connection->config, MBEDTLS_SSL_SESSION_TICKETS_ENABLED);
-	mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(
-		&connection->config, MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_ENABLED);
+	if (gemini) {
+		/* The post-handshake check requires the server's saved fingerprint. */
+		mbedtls_ssl_conf_authmode(&connection->config, MBEDTLS_SSL_VERIFY_OPTIONAL);
+		mbedtls_ssl_conf_session_tickets(&connection->config, MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+	} else {
+		mbedtls_ssl_conf_authmode(&connection->config, MBEDTLS_SSL_VERIFY_REQUIRED);
+		mbedtls_ssl_conf_ca_cb(&connection->config, lookup_ca, connection);
+		mbedtls_ssl_conf_verify(&connection->config, record_verified_date, connection);
+		mbedtls_ssl_conf_session_tickets(&connection->config, MBEDTLS_SSL_SESSION_TICKETS_ENABLED);
+		mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(
+			&connection->config, MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_ENABLED);
+	}
 	status = mbedtls_ssl_setup(&connection->ssl, &connection->config);
 	if (!status)
-		status = mbedtls_ssl_set_hostname(&connection->ssl, host);
+		status = mbedtls_ssl_set_hostname(&connection->ssl,
+			gemini && !host[strspn(host, "0123456789.")] ? NULL : host);
 	if (status)
 		goto failed;
 	mbedtls_ssl_set_bio(&connection->ssl, connection, bio_send, bio_receive, NULL);
-	resume_session(connection, date);
+	if (!gemini)
+		resume_session(connection, date);
 	return connection;
 
 failed:
 	close_tls(connection);
 	*error = status;
 	return NULL;
+}
+
+static void *open_tls(ce_socket socket, const char *host, unsigned short port, int *error)
+{
+	return open_tls_connection(socket, host, port, 0, error);
+}
+
+static void *open_gemini_tls(ce_socket socket, const char *host, unsigned short port, int *error)
+{
+	return open_tls_connection(socket, host, port, 1, error);
 }
 
 static int want_io(int status)
@@ -550,6 +669,10 @@ static enum ce_net_state handshake(void *context, int *error)
 	struct tls_connection *connection = context;
 	int status = mbedtls_ssl_handshake(&connection->ssl);
 
+	if (!status && connection->gemini) {
+		*error = authenticate_gemini(connection);
+		return *error ? CE_NET_FAILED : CE_NET_READY;
+	}
 	if (!status) {
 		unsigned long date = ce_tls_time(NULL);
 
@@ -569,7 +692,8 @@ static enum ce_net_state handshake(void *context, int *error)
 		return CE_NET_READY;
 	}
 	if (status == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-		save_session(connection);
+		if (!connection->gemini)
+			save_session(connection);
 		return CE_NET_PENDING;
 	}
 	if (want_io(status))
@@ -588,7 +712,8 @@ static int read_tls(void *context, void *data, int length, int *error)
 	if (status == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
 		return 0;
 	if (status == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-		save_session(connection);
+		if (!connection->gemini)
+			save_session(connection);
 		return CE_HTTP_AGAIN;
 	}
 	if (want_io(status))
@@ -612,6 +737,14 @@ static int write_tls(void *context, const void *data, int length, int *error)
 
 const struct ce_http_tls ce_http_tls_backend = {
 	open_tls,
+	handshake,
+	read_tls,
+	write_tls,
+	close_tls
+};
+
+const struct ce_http_tls ce_gemini_tls_backend = {
+	open_gemini_tls,
 	handshake,
 	read_tls,
 	write_tls,
@@ -642,5 +775,24 @@ const char *ce_tls_error_text(int error)
 	case TLS_PEER_CHAIN: return "The website's certificate is untrusted";
 	case TLS_PEER_TRUNCATED: return "The HTTPS connection closed early";
 	default: return "Could not secure the HTTPS connection";
+	}
+}
+
+const char *ce_gemini_tls_error_text(int error)
+{
+	switch (error) {
+	case TLS_BAD_CLOCK: return "Set the device's date and time for Gemini";
+	case TLS_BAD_SEED: return "Gemini needs a private pElinks.seed file";
+	case TLS_SEED_WRITE_FAILED: return "Could not update pElinks.seed";
+	case TLS_NO_MEMORY:
+	case MBEDTLS_ERR_SSL_ALLOC_FAILED: return "Not enough memory for Gemini";
+	case TLS_PEER_HOST: return "The certificate is for a different Gemini server";
+	case TLS_PEER_DATE: return "Certificate date invalid. Check the device clock";
+	case TLS_PEER_CHAIN: return "The Gemini certificate is invalid";
+	case TLS_PEER_TRUNCATED: return "The Gemini connection closed early";
+	case TLS_GEMINI_CHANGED: return "Gemini certificate changed. Check the server before clearing trust";
+	case TLS_GEMINI_PIN_STORE: return "Could not read or save Gemini trust settings";
+	case TLS_GEMINI_PIN_LIMIT: return "Gemini trust settings are full";
+	default: return "Could not secure the Gemini connection";
 	}
 }

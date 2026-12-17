@@ -140,7 +140,11 @@ css_parse_media_types(struct scanner *scanner)
 	ELOG
 	int matched = 0;
 	int empty = 1;
+#ifdef CONFIG_OS_WINCE
+	const char *const optstr = CSS_CE_MEDIA;
+#else
 	const char *const optstr = get_opt_str("document.css.media", NULL);
+#endif
 	struct scanner_token *token = get_scanner_token(scanner);
 
 	while (token && token->type == CSS_TOKEN_IDENT) {

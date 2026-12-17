@@ -592,7 +592,7 @@ find_tag(struct document *document, char *name, int namelen)
 /* ECMAScript doesn't like anything like CSS since it doesn't modify the
  * formatted document (yet). */
 
-#ifdef CONFIG_CSS
+#if defined(CONFIG_CSS) && !defined(CONFIG_CE_OFFLINE)
 unsigned long
 get_document_css_magic(struct document *document)
 {

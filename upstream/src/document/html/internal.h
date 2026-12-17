@@ -74,6 +74,9 @@ struct html_context {
 	 * added to it. */
 #endif
 	struct css_stylesheet css_styles;
+#ifdef CONFIG_OS_WINCE
+	struct uri *css_import_stack[4];
+#endif
 #endif
 	/* These are global per-document base values, alterable by the <base>
 	 * element. */
