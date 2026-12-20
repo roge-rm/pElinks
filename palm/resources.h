@@ -9,6 +9,9 @@
 #define MainScrollBar 1004
 #define MainPageGadget 1005
 #define MainStopButton 1006
+#define MainForwardButton 1007
+#define MainReloadButton 1008
+#define MainBookmarksButton 1009
 
 #define PageLeft 2
 #define PageTop 17
@@ -27,6 +30,8 @@
 #define MenuStop 1106
 #define MenuAbout 1107
 #define MenuFollowLink 1108
+#define MenuForward 1109
+#define MenuReload 1110
 
 #define AddressForm 1200
 #define AddressField 1201
@@ -45,5 +50,20 @@
 #define BookmarksCancel 1404
 
 #define NeedPalmOS35 1500
+
+#define AddressBitmap 1600
+#define BackBitmap 1601
+#define ForwardBitmap 1602
+#define ReloadBitmap 1603
+#define FindBitmap 1604
+#define BookmarksBitmap 1605
+#define StopBitmap 1606
+#define AddressSelectedBitmap 1610
+#define BackSelectedBitmap 1611
+#define ForwardSelectedBitmap 1612
+#define ReloadSelectedBitmap 1613
+#define FindSelectedBitmap 1614
+#define BookmarksSelectedBitmap 1615
+#define StopSelectedBitmap 1616
 
 #endif

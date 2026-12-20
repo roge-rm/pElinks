@@ -12,13 +12,14 @@ launcher. Use the same PRC on the Palm IIIxe, m125, TX, AlphaSmart Dana,
 Sony CLIÉ SL10 and CLIÉ TG50. The minimum OS version is Palm OS 3.5.
 The Dana uses its full 560 × 160 screen.
 
-Set up your connection in Prefs > Network. Tap Address and enter an
-HTTP address. Tap underlined text to follow a link, use the page buttons
-to scroll, and tap Back to return. Find searches the open page. Use the
-Bookmarks menu to save and reopen addresses. Tap Stop to cancel a load.
+Set up your connection in Prefs > Network. Tap the globe or choose
+Page > Open address and enter an HTTP address. Tap underlined text to
+follow a link, and use the page buttons to scroll. The toolbar has Back,
+Forward, Reload, Find, Bookmarks and Stop. On the TX, use the system
+input-area control to close the keyboard.
 
 This build is for small HTML and plain text pages. It uses HTTP over
-Palm NetLib, with a 16 KiB response limit. A local reader server can fetch
-Wikipedia over HTTPS and send the introduction or one section at a time
-as plain HTML. The Palm build renders text, links, headings, lists and
+Palm NetLib. The response limit depends on free heap and can reach 48 KiB.
+A local reader server can fetch Wikipedia over HTTPS and serve one
+section at a time as plain HTML. The Palm build renders text, links, headings, lists and
 simple GET search forms. It has no direct HTTPS, images or card browser.

@@ -22,6 +22,29 @@
 #define vchrRockerCenter 0x0136
 #endif
 
+/* Palm OS 5 input-area calls, guarded by the Pen Input Manager feature. */
+#define PINS_TRAP(selector) _SYSTEM_API(_CALL_WITH_SELECTOR)(_SYSTEM_TABLE, 0xA470, selector)
+#define pinCreator 'pins'
+#define pinFtrAPIVersion 1
+#define pinAPIVersion1_1 0x01103000UL
+#define frmDIAPolicyCustom 1
+#define pinInputTriggerEnabled 0
+#define pinInputAreaUser 5
+#define winDisplayChangedEvent 0x4101
+
+Err PINSetInputAreaState(UInt16 state) PINS_TRAP(0);
+Err PINSetInputTriggerState(UInt16 state) PINS_TRAP(2);
+Err WinSetConstraintsSize(WinHandle window, Coord min_height, Coord preferred_height,
+                         Coord max_height, Coord min_width, Coord preferred_width,
+                         Coord max_width) PINS_TRAP(13);
+Err FrmSetDIAPolicyAttr(FormPtr form, UInt16 policy) PINS_TRAP(14);
+
+enum navigation {
+	NAV_OPEN,
+	NAV_HISTORY,
+	NAV_RELOAD
+};
+
 struct location {
 	Char url[PALM_URL_CAPACITY];
 	Int16 row;
@@ -43,8 +66,9 @@ static struct palm_page *page;
 static struct location current;
 static struct location history[HISTORY_LIMIT];
 static struct preferences preferences;
-static UInt16 history_count;
-static Boolean going_back;
+static UInt16 history_count, history_position, requested_position;
+static enum navigation pending_navigation;
+static Boolean input_area;
 static Coord cell_height, screen_width, screen_height, page_width, page_height;
 static UInt8 glyph_widths[256];
 static Int16 visible_rows;
@@ -78,6 +102,16 @@ static void draw_text(const Char *text, Int16 length, Coord x, Coord y, Coord wi
 		WinDrawChars(text, length, x, y);
 }
 
+static void enable_button(UInt16 id, Boolean enabled)
+{
+	ControlType *button = FrmGetObjectPtr(main_form, FrmGetObjectIndex(main_form, id));
+
+	if (CtlEnabled(button) != enabled) {
+		CtlSetEnabled(button, enabled);
+		CtlDrawControl(button);
+	}
+}
+
 static void draw_page(void)
 {
 	RectangleType area;
@@ -88,6 +122,12 @@ static void draw_page(void)
 	ScrollBarType *bar;
 	const Char *caption = status;
 
+	enable_button(MainBackButton, request || history_position > 0);
+	enable_button(MainForwardButton, !request && history_position + 1 < history_count);
+	enable_button(MainReloadButton, *current.url != 0);
+	enable_button(MainFindButton, page != NULL);
+	enable_button(MainBookmarksButton, preferences.count > 0);
+	enable_button(MainStopButton, request != NULL);
 	maximum = last_row();
 	if (current.row > maximum)
 		current.row = maximum;
@@ -145,27 +185,34 @@ static void stop_request(void)
 	draw_page();
 }
 
-static void remember_location(void)
+static void save_location(void)
 {
-	if (!*current.url)
-		return;
+	if (history_count)
+		history[history_position] = current;
+}
+
+static void add_location(void)
+{
+	if (history_count)
+		history_count = history_position + 1;
 	if (history_count == HISTORY_LIMIT) {
 		MemMove(history, history + 1, sizeof(history[0]) * (HISTORY_LIMIT - 1));
 		--history_count;
 	}
-	history[history_count++] = current;
+	history_position = history_count++;
+	history[history_position] = current;
 }
 
-static void navigate(const Char *url, Boolean back)
+static void navigate(const Char *url, enum navigation action)
 {
 	const Char *error;
 
 	stop_request();
 	request = palm_http_start(url, &error);
-	going_back = back;
+	pending_navigation = action;
 	status = error;
 	if (request)
-		status = "Loading... Tap Stop to cancel.";
+		status = "Loading...";
 	draw_page();
 }
 
@@ -188,11 +235,14 @@ static void step_request(void)
 		if (!loaded) {
 			status = "Not enough memory to open this page.";
 		} else {
-			anchor = StrChr(url, '#');
-			if (going_back && history_count) {
-				top = history[--history_count].row;
+			save_location();
+			if (pending_navigation == NAV_HISTORY) {
+				history_position = requested_position;
+				top = history[history_position].row;
+			} else if (pending_navigation == NAV_RELOAD) {
+				top = current.row;
 			} else {
-				remember_location();
+				anchor = StrChr(url, '#');
 				if (anchor)
 					top = palm_page_anchor(loaded, anchor + 1);
 			}
@@ -200,6 +250,10 @@ static void step_request(void)
 			page = loaded;
 			copy_text(current.url, url, sizeof(current.url));
 			current.row = top;
+			if (pending_navigation == NAV_OPEN)
+				add_location();
+			else
+				save_location();
 			matched_row = -1;
 			status = NULL;
 			if (palm_page_truncated(page))
@@ -209,6 +263,53 @@ static void step_request(void)
 	palm_http_close(request);
 	request = NULL;
 	draw_page();
+}
+
+static void size_main_form(void)
+{
+	RectangleType bounds;
+	UInt32 version;
+	Boolean widescreen = FtrGet('WTAP', 2, &version) == errNone;
+
+	screen_width = screen_height = 160;
+	if (widescreen || input_area) {
+		WinGetDisplayExtent(&screen_width, &screen_height);
+		if (!widescreen)
+			screen_width = 160;
+	}
+	page_width = PageWidth + screen_width - 160;
+	page_height = PageHeight + screen_height - 160;
+	visible_rows = page_height / cell_height;
+	if (!widescreen && !input_area)
+		return;
+	RctSetRectangle(&bounds, 0, 0, screen_width, screen_height);
+	WinSetWindowBounds(FrmGetWindowHandle(main_form), &bounds);
+	RctSetRectangle(&bounds, PageLeft, PageTop, page_width, page_height);
+	FrmSetObjectBounds(main_form, FrmGetObjectIndex(main_form, MainPageGadget), &bounds);
+	RctSetRectangle(&bounds, ScrollLeft + screen_width - 160, PageTop, ScrollWidth, page_height);
+	FrmSetObjectBounds(main_form, FrmGetObjectIndex(main_form, MainScrollBar), &bounds);
+}
+
+static void setup_input_area(FormType *form)
+{
+	if (!input_area)
+		return;
+	FrmSetDIAPolicyAttr(form, frmDIAPolicyCustom);
+	PINSetInputTriggerState(pinInputTriggerEnabled);
+	if (form == main_form) {
+		WinSetConstraintsSize(FrmGetWindowHandle(form), 160, 225, 225, 160, 160, 160);
+		PINSetInputAreaState(pinInputAreaUser);
+	}
+}
+
+static void restore_main_form(void)
+{
+	FrmSetActiveForm(main_form);
+	if (input_area) {
+		size_main_form();
+		FrmDrawForm(main_form);
+		draw_page();
+	}
 }
 
 static Boolean prompt(UInt16 form_id, UInt16 field_id, UInt16 accept_id,
@@ -223,6 +324,7 @@ static Boolean prompt(UInt16 form_id, UInt16 field_id, UInt16 accept_id,
 	dialog = FrmInitForm(form_id);
 	if (!dialog)
 		return false;
+	setup_input_area(dialog);
 	field = FrmGetObjectPtr(dialog, FrmGetObjectIndex(dialog, field_id));
 	handle = MemHandleNew(StrLen(value) + 1);
 	if (!handle) {
@@ -247,7 +349,7 @@ static Boolean prompt(UInt16 form_id, UInt16 field_id, UInt16 accept_id,
 	if (handle)
 		MemHandleFree(handle);
 	FrmDeleteForm(dialog);
-	FrmSetActiveForm(main_form);
+	restore_main_form();
 	return accepted;
 }
 
@@ -282,7 +384,7 @@ static void open_address(void)
 		StrCat(url, trimmed);
 		start = url;
 	}
-	navigate(start, false);
+	navigate(start, NAV_OPEN);
 }
 
 static Boolean same_document(const Char *a, const Char *b)
@@ -294,24 +396,27 @@ static Boolean same_document(const Char *a, const Char *b)
 	return (!*a || *a == '#') && (!*b || *b == '#');
 }
 
-static void go_back(void)
+static void move_history(Int16 direction)
 {
-	const struct location *previous;
+	Int16 target = (Int16)history_position + direction;
 
 	if (request) {
-		stop_request();
+		if (direction < 0)
+			stop_request();
 		return;
 	}
-	if (!history_count)
+	if (target < 0 || target >= history_count)
 		return;
-	previous = &history[history_count - 1];
-	if (same_document(previous->url, current.url)) {
-		current = *previous;
-		--history_count;
+	if (same_document(history[target].url, current.url)) {
+		save_location();
+		history_position = target;
+		current = history[target];
+		matched_row = -1;
 		status = NULL;
 		draw_page();
 	} else {
-		navigate(previous->url, true);
+		requested_position = target;
+		navigate(history[target].url, NAV_HISTORY);
 	}
 }
 
@@ -390,9 +495,10 @@ static Boolean follow(Int16 row, Int16 column)
 		Int16 target = anchor[1] ? palm_page_anchor(page, anchor + 1) : 0;
 
 		if (target >= 0) {
-			remember_location();
+			save_location();
 			copy_text(current.url, url, sizeof(current.url));
 			current.row = target;
+			add_location();
 			status = NULL;
 			draw_page();
 		} else {
@@ -400,7 +506,7 @@ static Boolean follow(Int16 row, Int16 column)
 			draw_page();
 		}
 	} else {
-		navigate(url, false);
+		navigate(url, NAV_OPEN);
 	}
 	return true;
 }
@@ -507,6 +613,7 @@ static void show_bookmarks(void)
 	dialog = FrmInitForm(BookmarksForm);
 	if (!dialog)
 		return;
+	setup_input_area(dialog);
 	for (i = 0; i < preferences.count; ++i)
 		choices[i] = preferences.bookmarks[i].title;
 	list = FrmGetObjectPtr(dialog, FrmGetObjectIndex(dialog, BookmarksList));
@@ -515,11 +622,11 @@ static void show_bookmarks(void)
 	action = FrmDoDialog(dialog);
 	selected = LstGetSelection(list);
 	FrmDeleteForm(dialog);
-	FrmSetActiveForm(main_form);
+	restore_main_form();
 	if (selected < 0 || selected >= preferences.count)
 		return;
 	if (action == BookmarksOpen) {
-		navigate(preferences.bookmarks[selected].url, false);
+		navigate(preferences.bookmarks[selected].url, NAV_OPEN);
 	} else if (action == BookmarksRemove) {
 		--preferences.count;
 		MemMove(preferences.bookmarks + selected, preferences.bookmarks + selected + 1,
@@ -537,13 +644,21 @@ static Boolean handle_action(UInt16 id)
 	case MainAddressButton:
 	case MenuOpenAddress: open_address(); return true;
 	case MainBackButton:
-	case MenuBack: go_back(); return true;
+	case MenuBack: move_history(-1); return true;
+	case MainForwardButton:
+	case MenuForward: move_history(1); return true;
+	case MainReloadButton:
+	case MenuReload:
+		if (*current.url)
+			navigate(current.url, NAV_RELOAD);
+		return true;
 	case MainFindButton:
 	case MenuFind: find_in_page(false); return true;
 	case MenuFindNext: find_in_page(true); return true;
 	case MainStopButton:
 	case MenuStop: stop_request(); return true;
 	case MenuAddBookmark: add_bookmark(); return true;
+	case MainBookmarksButton:
 	case MenuBookmarks: show_bookmarks(); return true;
 	case MenuFollowLink: follow_first_link(); return true;
 	case MenuAbout:
@@ -598,35 +713,15 @@ static WChar navigation_key(EventPtr event)
 	}
 }
 
-static void size_main_form(void)
-{
-	RectangleType bounds;
-	UInt32 version;
-
-	screen_width = screen_height = 160;
-	if (FtrGet('WTAP', 2, &version) == errNone)
-		WinGetDisplayExtent(&screen_width, &screen_height);
-	page_width = PageWidth + screen_width - 160;
-	page_height = PageHeight + screen_height - 160;
-	visible_rows = page_height / cell_height;
-	if (screen_width == 160 && screen_height == 160)
-		return;
-	RctSetRectangle(&bounds, 0, 0, screen_width, screen_height);
-	WinSetWindowBounds(FrmGetWindowHandle(main_form), &bounds);
-	RctSetRectangle(&bounds, PageLeft, PageTop, page_width, page_height);
-	FrmSetObjectBounds(main_form, FrmGetObjectIndex(main_form, MainPageGadget), &bounds);
-	RctSetRectangle(&bounds, ScrollLeft + screen_width - 160, PageTop, ScrollWidth, page_height);
-	FrmSetObjectBounds(main_form, FrmGetObjectIndex(main_form, MainScrollBar), &bounds);
-}
-
 static Boolean handle_form(EventPtr event)
 {
-	switch (event->eType) {
+	switch ((UInt16)event->eType) {
 	case frmOpenEvent:
+		setup_input_area(main_form);
+		/* Fall through. */
+	case winDisplayChangedEvent:
 		size_main_form();
-		FrmDrawForm(main_form);
-		draw_page();
-		return true;
+		/* Fall through. */
 	case frmUpdateEvent:
 		FrmDrawForm(main_form);
 		draw_page();
@@ -655,7 +750,7 @@ static Boolean handle_form(EventPtr event)
 			current.row += key == vchrRockerUp ? -1 : 1;
 			draw_page();
 			return true;
-		case vchrRockerLeft: go_back(); return true;
+		case vchrRockerLeft: move_history(-1); return true;
 		case vchrRockerRight:
 		case chrCarriageReturn:
 		case vchrRockerCenter: follow_first_link(); return true;
@@ -702,8 +797,11 @@ UInt32 PilotMain(UInt16 command, MemPtr parameters, UInt16 flags)
 		FrmAlert(NeedPalmOS35);
 		return sysErrRomIncompatible;
 	}
+	input_area = version >= sysMakeROMVersion(5, 0, 0, sysROMStageDevelopment, 0) &&
+		     FtrGet(pinCreator, pinFtrAPIVersion, &version) == errNone &&
+		     version >= pinAPIVersion1_1;
 	load_preferences();
-	status = "Tap Address to open a page.";
+	status = "Page > Open address";
 	old_font = FntSetFont(stdFont);
 	for (i = 0; i < 256; ++i) {
 		Coord width = FntCharWidth((Char)i);

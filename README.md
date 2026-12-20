@@ -1,79 +1,79 @@
 # pElinks
 
-pElinks is a small web browser for handhelds running Windows CE or
-Palm OS. It is made for reading text and following links on older
-devices and slow connections.
+A small web browser for Palm OS and Windows CE. Read text, follow links
+and keep bookmarks on older handhelds and slow connections.
 
-## Supported devices
+[Download from GitHub](https://github.com/roge-rm/pElinks/releases/latest) · [PDA apps listing](https://hunke.ws/pda/#pelinks) · [Plain HTTP downloads](http://hunke.ws/pda/lite/pelinks.html)
 
-| Build | Requirements | Tested devices |
+| Platform | Download | Devices tested in Frond |
 | --- | --- | --- |
-| Windows CE | Windows CE 2.0, SH-3 | HP 360LX |
-| Palm OS | Palm OS 3.5 or newer, 68k or Palm OS 5 with 68k compatibility | Palm IIIxe, Palm m125, Palm TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
+| Palm OS 3.5 or newer with 68k support | Palm PRC | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
+| Windows CE 2.0 on SH-3 | Windows CE ZIP | HP 360LX |
 
-The Palm models were tested in [Frond](https://github.com/roge-rm/frond)
-with the same PRC. The Dana uses its full 560 × 160 display.
+## Palm OS
 
-## Screenshots
+<img src="doc/screenshots/palm-tx.png" alt="pElinks displaying Wikipedia’s 360LX section on the Palm TX" width="160" height="240">
 
-![Wikipedia article on Windows CE](doc/screenshots/wikipedia-360lx.png)
+<details>
+<summary>The same article on other Palm devices</summary>
 
-![A local article on the Palm TX](doc/screenshots/palm-tx.png)
-![Opening an address on the Palm IIIxe](doc/screenshots/palm-iiixe.png)
+- [Palm IIIxe](doc/screenshots/palm-iiixe.png)
+- [Palm m125](doc/screenshots/palm-m125.png)
+- [AlphaSmart Dana](doc/screenshots/dana.png)
+- [Sony CLIÉ SL10](doc/screenshots/palm-clie-sl10.png)
+- [Sony CLIÉ TG50](doc/screenshots/palm-clie-tg50.png)
 
-![Opening an address on the AlphaSmart Dana](doc/screenshots/dana.png)
+</details>
 
-Screenshots from Frond. The Windows CE screenshot shows the
-[Wikipedia article on the 360LX](https://en.wikipedia.org/wiki/HP_300LX#360LX),
-available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+1. Install the PRC with HotSync and open pElinks from the launcher.
+2. Set up your connection in **Prefs > Network**.
+3. Tap the globe or choose **Page > Open address**, then enter an HTTP URL.
 
-## Download and install
+Tap an underlined link to follow it and use the device’s page buttons
+to scroll. The toolbar has Back, Forward, Reload, Find, Bookmarks and Stop.
+On the TX, use the system input-area control to close the keyboard.
 
-Get the latest files from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest)
-or the [PDA apps listing](https://hunke.ws/pda/). On an older browser,
-use the [plain HTTP download page](http://hunke.ws/pda/lite/).
+The same PRC runs on all six listed Palm models, and the Dana uses its
+full 560 × 160 screen. The Palm build reads HTML and plain text up to
+48 KiB per page when there’s enough free heap. For Wikipedia and other
+HTTPS sites, use a local reader server that serves small pages over HTTP.
 
-### Palm OS
+## Windows CE
 
-Install the PRC with HotSync and open pElinks from the launcher. Set up
-your connection in Prefs > Network. Tap Address to open an HTTP page,
-tap an underlined link to follow it and use the page buttons to scroll.
-Find searches the open page. Bookmarks are in the menu.
+![pElinks displaying Wikipedia’s 360LX section on the HP 360LX](doc/screenshots/wikipedia-360lx.png)
 
-The Palm build reads HTML and plain text up to 16 KiB. For HTTPS sites
-such as Wikipedia, use a reader server on your local network that
-fetches the article and serves small HTML pages over HTTP.
+1. Extract the Windows CE ZIP and run this command on your computer:
 
-### Windows CE
+   ```sh
+   python3 make-cab.py personalize pElinks-private.cab
+   ```
 
-Download and extract the Windows CE ZIP. On your computer, run:
+2. Copy the private CAB to the handheld and open it. Make a separate CAB
+   for each device and delete it after installing.
+3. Open pElinks from **Start > Programs**. Set the date, time and time
+   zone before browsing over HTTPS.
 
-```sh
-python3 make-cab.py personalize pElinks-private.cab
-```
+For updates, use the included `pElinks.cab` to keep your HTTPS seed and
+bookmarks. To run from CompactFlash, copy the files from the `portable`
+folder. [CAB installation](ce/CAB-INSTALL.md) · [CompactFlash and infrared PPP](ce/INSTALL.md)
 
-Copy the private CAB to the handheld and open it. Launch pElinks from
-Start > Programs. Set the date, time and time zone before using HTTPS.
-Make a separate private CAB for each device and delete it after
-installing. For updates, use the included `pElinks.cab` so your HTTPS seed
-and bookmarks stay in place.
+Tap the hostname or press Ctrl+L to enter an address. **Connect** dials
+a saved Remote Networking profile and **Open** loads a local HTML file.
+**Browse** has tabs, history, bookmarks, Find, Save Page and Show Images.
+The CE build supports HTTP, HTTPS, Gopher and Gemini.
 
-Choose Connect to dial a saved profile. Tap the hostname or press Ctrl+L
-to edit the address. Choose Open for local HTML files. Browse has the
-history, bookmarks, Find, tabs, Save Page and Show Images. Press Escape
-to stop loading. The CE build also supports HTTPS, Gopher and Gemini.
+The screenshots show the [360LX section of Wikipedia’s HP 300LX article](https://en.wikipedia.org/wiki/HP_300LX#360LX)
+in [Frond](https://github.com/roge-rm/frond). The Palm TX loaded the section
+over local HTTP. The other Palm captures use the same excerpt loaded
+locally into pElinks. The article text is available under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
-See the [CAB install guide](ce/CAB-INSTALL.md) and the
-[CompactFlash and connection guide](ce/INSTALL.md) for portable use and
-infrared PPP.
+## Build from source
 
-## Build
+- [Palm OS build guide](palm/README.md) for the 68k PRC.
+- [Windows CE build guide](ce/README.md) for SH-3 tools under Wine.
 
-- [Palm OS](palm/README.md) builds one 68k PRC with prc-tools and PilRC.
-- [Windows CE](ce/README.md) uses the SH-3 tools from eMbedded Visual
-  Tools 3.0 under Wine.
-
-The Windows CE build uses the [ELinks renderer](upstream/). pElinks is
+pElinks uses the [ELinks renderer](upstream/) on Windows CE and is
 distributed under the [GNU GPL v2](upstream/COPYING).
 The [CE build tools](ce/build-tools/COPYING) and
 [Mbed TLS](third_party/mbedtls/LICENSE) have their own licence notices.

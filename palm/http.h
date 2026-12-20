@@ -4,7 +4,6 @@
 #include <PalmOS.h>
 
 #define PALM_URL_CAPACITY 512
-#define PALM_HTTP_BODY_LIMIT 16384
 
 struct palm_http;
 

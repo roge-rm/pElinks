@@ -2,10 +2,13 @@
 
 FORM ID MainForm AT (0 0 160 160) NOFRAME USABLE MENUID MainMenu
 BEGIN
-  BUTTON "Address" ID MainAddressButton AT (2 2 50 13)
-  BUTTON "Back" ID MainBackButton AT (54 2 32 13)
-  BUTTON "Find" ID MainFindButton AT (88 2 30 13)
-  BUTTON "Stop" ID MainStopButton AT (120 2 36 13)
+  BUTTON "" ID MainAddressButton AT (1 1 20 15) GRAPHICAL BITMAPID AddressBitmap SELECTEDBITMAPID AddressSelectedBitmap
+  BUTTON "" ID MainBackButton AT (24 1 20 15) GRAPHICAL BITMAPID BackBitmap SELECTEDBITMAPID BackSelectedBitmap
+  BUTTON "" ID MainForwardButton AT (47 1 20 15) GRAPHICAL BITMAPID ForwardBitmap SELECTEDBITMAPID ForwardSelectedBitmap
+  BUTTON "" ID MainReloadButton AT (70 1 20 15) GRAPHICAL BITMAPID ReloadBitmap SELECTEDBITMAPID ReloadSelectedBitmap
+  BUTTON "" ID MainFindButton AT (93 1 20 15) GRAPHICAL BITMAPID FindBitmap SELECTEDBITMAPID FindSelectedBitmap
+  BUTTON "" ID MainBookmarksButton AT (116 1 20 15) GRAPHICAL BITMAPID BookmarksBitmap SELECTEDBITMAPID BookmarksSelectedBitmap
+  BUTTON "" ID MainStopButton AT (139 1 20 15) GRAPHICAL BITMAPID StopBitmap SELECTEDBITMAPID StopSelectedBitmap
   GADGET ID MainPageGadget AT (PageLeft PageTop PageWidth PageHeight)
   SCROLLBAR ID MainScrollBar AT (ScrollLeft PageTop ScrollWidth PageHeight) VALUE 0 MIN 0 MAX 1 PAGESIZE 1
 END
@@ -16,6 +19,8 @@ BEGIN
   BEGIN
     MENUITEM "Open address..." ID MenuOpenAddress "O"
     MENUITEM "Back" ID MenuBack "B"
+    MENUITEM "Forward" ID MenuForward
+    MENUITEM "Reload" ID MenuReload "R"
     MENUITEM "Follow link..." ID MenuFollowLink "L"
     MENUITEM "Stop" ID MenuStop
     MENUITEM SEPARATOR
@@ -31,6 +36,90 @@ BEGIN
   BEGIN
     MENUITEM "About pElinks" ID MenuAbout
   END
+END
+
+BITMAP ID AddressBitmap
+BEGIN
+  BITMAP "address.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "address-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID BackBitmap
+BEGIN
+  BITMAP "back.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "back-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID ForwardBitmap
+BEGIN
+  BITMAP "forward.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "forward-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID ReloadBitmap
+BEGIN
+  BITMAP "reload.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "reload-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID FindBitmap
+BEGIN
+  BITMAP "find.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "find-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID BookmarksBitmap
+BEGIN
+  BITMAP "bookmarks.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "bookmarks-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID StopBitmap
+BEGIN
+  BITMAP "stop.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "stop-2x.bmp" BPP 1 TRANSPARENTINDEX 0 DENSITY 144
+END
+
+BITMAP ID AddressSelectedBitmap
+BEGIN
+  BITMAP "address-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "address-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
+END
+
+BITMAP ID BackSelectedBitmap
+BEGIN
+  BITMAP "back-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "back-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
+END
+
+BITMAP ID ForwardSelectedBitmap
+BEGIN
+  BITMAP "forward-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "forward-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
+END
+
+BITMAP ID ReloadSelectedBitmap
+BEGIN
+  BITMAP "reload-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "reload-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
+END
+
+BITMAP ID FindSelectedBitmap
+BEGIN
+  BITMAP "find-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "find-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
+END
+
+BITMAP ID BookmarksSelectedBitmap
+BEGIN
+  BITMAP "bookmarks-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "bookmarks-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
+END
+
+BITMAP ID StopSelectedBitmap
+BEGIN
+  BITMAP "stop-selected.bmp" BPP 1 TRANSPARENTINDEX 1
+  BITMAP "stop-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
 END
 
 FORM ID AddressForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID AddressOK

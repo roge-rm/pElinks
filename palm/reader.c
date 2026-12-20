@@ -3,13 +3,16 @@
 
 #include "reader.h"
 
-#define LINE_LIMIT 1024
+#define LINE_LIMIT 2048
 #define COLUMN_LIMIT 256
 #define LINK_LIMIT 96
 #define ANCHOR_LIMIT 96
 #define STRING_LIMIT 6144
 #define TITLE_LIMIT 64
 #define TARGET_LIMIT 512
+#define PAGE_BUFFER_LIMIT 61440UL
+#define HEAP_HEADROOM 8192UL
+#define CHUNK_HEADROOM 64UL
 
 struct slice {
 	const char *start;
@@ -621,6 +624,34 @@ static const char *tag(struct flow *flow, const char *start, const char *end)
 	return next;
 }
 
+static unsigned long page_buffer_size(unsigned long source_size)
+{
+	unsigned long size = source_size + source_size / 3 + 256;
+
+	return size < PAGE_BUFFER_LIMIT ? size : PAGE_BUFFER_LIMIT;
+}
+
+unsigned int palm_page_source_limit(unsigned long free_bytes, unsigned long largest_chunk)
+{
+	unsigned int low = 0, high = PALM_PAGE_SOURCE_LIMIT;
+
+	if (free_bytes <= HEAP_HEADROOM + sizeof(struct palm_page) ||
+	    largest_chunk <= CHUNK_HEADROOM + sizeof(struct palm_page))
+		return 0;
+	free_bytes -= HEAP_HEADROOM + sizeof(struct palm_page);
+	largest_chunk -= CHUNK_HEADROOM;
+	while (low < high) {
+		unsigned int length = low + (high - low + 1) / 2;
+		unsigned long buffer_size = page_buffer_size(length);
+
+		if (buffer_size <= largest_chunk && length + 1UL + 2 * buffer_size <= free_bytes)
+			low = length;
+		else
+			high = length - 1;
+	}
+	return low;
+}
+
 struct palm_page *palm_page_render_width(const char *source, unsigned int length,
 					 const unsigned char *widths, unsigned int pixels, int is_html)
 {
@@ -633,13 +664,13 @@ struct palm_page *palm_page_render_width(const char *source, unsigned int length
 	page = calloc(1, sizeof(*page));
 	if (!page)
 		return NULL;
-	page->capacity = length + length / 3 + 256;
-	page->text = malloc(page->capacity * 2U);
-	if (!page->text) {
-		free(page);
+	page->capacity = page_buffer_size(length);
+	page->text = malloc(page->capacity);
+	page->cells = malloc(page->capacity);
+	if (!page->text || !page->cells) {
+		palm_page_free(page);
 		return NULL;
 	}
-	page->cells = (unsigned char *)(page->text + page->capacity);
 	page->strings_used = 1;
 	flow.page = page;
 	flow.glyph_widths = widths;
@@ -665,6 +696,7 @@ struct palm_page *palm_page_render_width(const char *source, unsigned int length
 void palm_page_free(struct palm_page *page)
 {
 	if (page) {
+		free(page->cells);
 		free(page->text);
 		free(page);
 	}

@@ -1,4 +1,5 @@
 #include "http.h"
+#include "reader.h"
 
 #include <NetMgr.h>
 
@@ -40,6 +41,7 @@ struct palm_http {
 	UInt16 length;
 	UInt16 position;
 	UInt16 header_length;
+	UInt16 body_limit;
 	UInt16 redirects;
 	enum request_phase phase;
 	Boolean opened;
@@ -471,13 +473,40 @@ static Boolean content_length(const Char *value, Int32 *length)
 	if (!digit(*value))
 		return false;
 	do {
-		if (amount <= PALM_HTTP_BODY_LIMIT)
+		if (amount <= PALM_PAGE_SOURCE_LIMIT)
 			amount = amount * 10 + (*value - '0');
 	} while (digit(*++value));
 	if (*value || (*length != -1 && *length != amount))
 		return false;
 	*length = amount;
 	return true;
+}
+
+static void allocate_body(struct palm_http *request)
+{
+	UInt32 free_bytes, largest_chunk;
+	UInt16 size;
+
+	/* NetLib and the page still on screen are already using this heap. */
+	if (MemHeapFreeBytes(MemPtrHeapID(request), &free_bytes, &largest_chunk) != errNone) {
+		fail(request, "Not enough memory.");
+		return;
+	}
+	request->body_limit = palm_page_source_limit(free_bytes, largest_chunk);
+	if (!request->body_limit) {
+		fail(request, "Not enough memory.");
+		return;
+	}
+	if (request->expected > request->body_limit) {
+		fail(request, "Page exceeds memory limit.");
+		return;
+	}
+	size = request->expected >= 0 ? request->expected : request->body_limit;
+	request->body = MemPtrNew(size + 1UL);
+	if (!request->body)
+		fail(request, "Not enough memory.");
+	else
+		request->headers_done = true;
 }
 
 static void parse_headers(struct palm_http *request)
@@ -547,20 +576,12 @@ static void parse_headers(struct palm_http *request)
 		fail(request, "Page not found (HTTP 404).");
 	} else if (status != 200) {
 		fail(request, "The server returned an HTTP error.");
-	} else if (request->expected > PALM_HTTP_BODY_LIMIT) {
-		fail(request, "The page exceeds 16 KiB.");
 	} else if (!encoding_ok) {
 		fail(request, "Unsupported HTTP encoding.");
 	} else if (!type_ok) {
 		fail(request, "The response is not HTML or text.");
 	} else {
-		UInt16 size = request->expected >= 0 ? request->expected : PALM_HTTP_BODY_LIMIT;
-
-		request->body = MemPtrNew(size + 1);
-		if (!request->body)
-			fail(request, "Not enough memory.");
-		else
-			request->headers_done = true;
+		allocate_body(request);
 	}
 }
 
@@ -610,8 +631,8 @@ static void receive_response(struct palm_http *request)
 
 		if (request->expected >= 0 && length > request->expected - request->length)
 			length = request->expected - request->length;
-		if (length > PALM_HTTP_BODY_LIMIT - request->length) {
-			fail(request, "The page exceeds 16 KiB.");
+		if (length > request->body_limit - request->length) {
+			fail(request, "Page exceeds memory limit.");
 			return;
 		}
 		MemMove(request->body + request->length, buffer + consumed, length);
