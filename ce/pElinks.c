@@ -20,6 +20,7 @@
 #include "browser_history.h"
 #include "browser_state.h"
 #include "browser_styles.h"
+#include "browser_toolbar.h"
 #include "browser_memory.h"
 #include "browser_save.h"
 #include "browser_xbel.h"
@@ -75,11 +76,11 @@
 #define COMMAND_IMPORT_BOOKMARKS 129
 #define COMMAND_EXPORT_BOOKMARKS 130
 #define COMMAND_CLEAR_GEMINI 131
+#define COMMAND_STOP 132
 #define COMMAND_PROFILE 200
 #define TAB_LIMIT 3
-#define TOOLBAR_BUTTONS_WIDTH 228
+#define TOOLBAR_BUTTON_WIDTH 24
 #define COMPACT_ADDRESS_WIDTH 130
-#define CLOSE_WIDTH 22
 #define FINISH_FORM_EDIT (WM_APP + 1)
 #define FINISH_ADDRESS_EDIT (WM_APP + 2)
 #define FORM_TEXT_LIMIT 341
@@ -122,11 +123,25 @@ static int header_title_length = sizeof(APP_NAME) / sizeof(WCHAR) - 1;
 static HWND address_entry;
 static HWND address_button;
 static int address_editing;
-static HWND go_button;
-static HWND connect_button;
-static HWND file_button;
-static HWND browse_button;
-static HWND close_button;
+static struct toolbar_button {
+	unsigned int command;
+	enum ce_toolbar_icon icon;
+	const WCHAR *name;
+	HWND window;
+	int enabled;
+} toolbar_buttons[] = {
+	{ COMMAND_ADDRESS, CE_TOOLBAR_ADDRESS, L"Address" },
+	{ COMMAND_BACK, CE_TOOLBAR_BACK, L"Back" },
+	{ COMMAND_FORWARD, CE_TOOLBAR_FORWARD, L"Forward" },
+	{ COMMAND_GO, CE_TOOLBAR_RELOAD, L"Reload" },
+	{ COMMAND_FIND, CE_TOOLBAR_FIND, L"Find" },
+	{ COMMAND_BOOKMARKS, CE_TOOLBAR_BOOKMARKS, L"Bookmarks" },
+	{ COMMAND_STOP, CE_TOOLBAR_STOP, L"Stop" },
+	{ COMMAND_FILE, CE_TOOLBAR_OPEN, L"Open file" },
+	{ COMMAND_CONNECT, CE_TOOLBAR_CONNECT, L"Connect" },
+	{ COMMAND_BROWSE, CE_TOOLBAR_BROWSE, L"Browse" },
+	{ COMMAND_CLOSE, CE_TOOLBAR_CLOSE, L"Close" }
+};
 static HWND form_entry;
 static int form_entry_link;
 static int form_entry_busy;
@@ -319,11 +334,23 @@ static char *read_file(const WCHAR *path, DWORD *length, DWORD limit)
 	return source;
 }
 
+static struct toolbar_button *toolbar_button(unsigned int command)
+{
+	unsigned int index;
+
+	for (index = 0; index < sizeof_array(toolbar_buttons); ++index)
+		if (toolbar_buttons[index].command == command)
+			return &toolbar_buttons[index];
+	return NULL;
+}
+
 static int header_buttons_start(int width)
 {
-	return width - int_min(CLOSE_WIDTH, width / 10)
-		- int_min(TOOLBAR_BUTTONS_WIDTH, width / 2) - 2;
+	return width - int_min(TOOLBAR_BUTTON_WIDTH * sizeof_array(toolbar_buttons),
+			       width * 2 / 3) - 1;
 }
+
+static void update_toolbar(void);
 
 static int header_title_width(int width)
 {
@@ -340,6 +367,7 @@ static void display_title(HWND window, const WCHAR *title)
 	     title[header_title_length]; ++header_title_length)
 		header_title[header_title_length] = title[header_title_length];
 	SetWindowText(window, title);
+	update_toolbar();
 	if (address_editing)
 		return;
 	GetClientRect(window, &area);
@@ -518,8 +546,11 @@ static void layout_address(int width)
 static void switch_address(HWND window, int editing)
 {
 	RECT area;
+	HWND go = toolbar_button(COMMAND_GO)->window;
 
 	address_editing = editing;
+	SetWindowText(go, editing ? L"Go" : L"Reload");
+	InvalidateRect(go, NULL, FALSE);
 	ShowWindow(editing ? address_button : address_entry, SW_HIDE);
 	ShowWindow(editing ? address_entry : address_button, SW_SHOWNA);
 	GetClientRect(window, &area);
@@ -578,6 +609,29 @@ static int images_pending(void)
 static int styles_pending(void)
 {
 	return settings.css && settings.external_css && ce_stylesheets_pending(stylesheets);
+}
+
+static int loading_content(void)
+{
+	return loading_page() || images_pending() || styles_pending();
+}
+
+static void enable_toolbar_button(unsigned int command, int enabled)
+{
+	struct toolbar_button *button = toolbar_button(command);
+
+	if (button->window && button->enabled != enabled) {
+		button->enabled = enabled;
+		EnableWindow(button->window, enabled);
+	}
+}
+
+static void update_toolbar(void)
+{
+	enable_toolbar_button(COMMAND_BACK, history.selected > 0);
+	enable_toolbar_button(COMMAND_FORWARD, history.selected + 1 < history.count);
+	enable_toolbar_button(COMMAND_FIND, page != NULL);
+	enable_toolbar_button(COMMAND_STOP, loading_content());
 }
 
 static void display_image(HWND window, const struct ce_inline_image *image,
@@ -791,6 +845,16 @@ static void cancel_request(HWND window)
 	alternate_pending = NULL;
 	ce_download_cancel(&download);
 	set_title(window);
+}
+
+static void stop_loading(HWND window)
+{
+	stop_image_request();
+	next_image = ce_page_image_count(page);
+	ce_stylesheets_stop(stylesheets);
+	stylesheets_changed = 0;
+	cancel_request(window);
+	show_address(current.url);
 }
 
 static BOOL start_activity_timer(HWND window)
@@ -1480,7 +1544,7 @@ static void network_menu(HWND window)
 	network_profile_count = count;
 	point.x = 0;
 	point.y = NAV_HEIGHT - 1;
-	ClientToScreen(connect_button, &point);
+	ClientToScreen(toolbar_button(COMMAND_CONNECT)->window, &point);
 	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
 	DestroyMenu(menu);
 	SetFocus(window);
@@ -1725,8 +1789,8 @@ static void activity_tick(HWND window)
 	}
 	else if (!dial_link.hanging_up && images_pending())
 		step_images(window, now);
-	if (!loading_page() && !dial_link.hanging_up && !images_pending() &&
-	    !styles_pending() && !ce_http_idle(now))
+	update_toolbar();
+	if (!loading_content() && !dial_link.hanging_up && !ce_http_idle(now))
 		KillTimer(window, ACTIVITY_TIMER);
 }
 
@@ -2082,6 +2146,7 @@ static void clear_history(HWND window)
 	memset(&history, 0, sizeof(history));
 	for (tab = 0; tab < tab_count; ++tab)
 		memset(&tabs[tab].history, 0, sizeof(tabs[tab].history));
+	update_toolbar();
 	if (!ce_state_clear(CE_STATE_HISTORY))
 		show_message(window, L"Could not remove saved history.");
 }
@@ -2248,7 +2313,7 @@ static void browse_menu(HWND window)
 	add_settings_menu(menu);
 	point.x = 0;
 	point.y = NAV_HEIGHT - 1;
-	ClientToScreen(close_button, &point);
+	ClientToScreen(toolbar_button(COMMAND_CLOSE)->window, &point);
 	SetFocus(window);
 	TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
 	DestroyMenu(menu);
@@ -2399,46 +2464,54 @@ static void paint_page(HWND window)
 
 static int create_controls(HWND window)
 {
+	unsigned int index;
+
 	address_entry = CreateWindow(L"EDIT", L"", WS_CHILD | WS_BORDER | ES_AUTOHSCROLL,
 				     0, 0, 0, 0, window, (HMENU)CONTROL_ADDRESS, NULL, NULL);
 	address_button = CreateWindow(L"BUTTON", L"Address...", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
 				      0, 0, 0, 0, window, (HMENU)COMMAND_ADDRESS, NULL, NULL);
-	go_button = CreateWindow(L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | BS_NOTIFY,
-				  0, 0, 0, 0, window, (HMENU)COMMAND_GO, NULL, NULL);
-	file_button = CreateWindow(L"BUTTON", L"Open", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-				   0, 0, 0, 0, window, (HMENU)COMMAND_FILE, NULL, NULL);
-	connect_button = CreateWindow(L"BUTTON", L"Connect", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-				      0, 0, 0, 0, window, (HMENU)COMMAND_CONNECT, NULL, NULL);
-	browse_button = CreateWindow(L"BUTTON", L"Browse", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-				     0, 0, 0, 0, window, (HMENU)COMMAND_BROWSE, NULL, NULL);
-	close_button = CreateWindow(L"BUTTON", L"X", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-				    0, 0, 0, 0, window, (HMENU)COMMAND_CLOSE, NULL, NULL);
-	if (!address_entry || !address_button || !go_button || !file_button ||
-	    !connect_button || !browse_button || !close_button)
+	if (!address_entry || !address_button)
 		return 0;
+	for (index = 0; index < sizeof_array(toolbar_buttons); ++index) {
+		struct toolbar_button *button = &toolbar_buttons[index];
+
+		button->window = CreateWindow(L"BUTTON", button->name, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+					      0, 0, 0, 0, window, (HMENU)button->command, NULL, NULL);
+		if (!button->window)
+			return 0;
+		button->enabled = 1;
+	}
 	SendMessage(address_entry, EM_LIMITTEXT, ADDRESS_CAPACITY, 0);
+	update_toolbar();
 	return 1;
 }
 
 static void layout_header(int width)
 {
-	int buttons = int_min(TOOLBAR_BUTTONS_WIDTH, width / 2);
-	int close = int_min(CLOSE_WIDTH, width / 10);
 	int x = header_buttons_start(width);
-	int go = buttons * 40 / TOOLBAR_BUTTONS_WIDTH;
-	int open = buttons * 52 / TOOLBAR_BUTTONS_WIDTH;
-	int connect = buttons * 68 / TOOLBAR_BUTTONS_WIDTH;
-	int height = NAV_HEIGHT - 2;
+	int span = width - x - 1;
+	unsigned int index;
 
 	layout_address(width);
-	MoveWindow(go_button, x, 1, int_max(1, go - 2), height, TRUE);
-	x += go;
-	MoveWindow(file_button, x, 1, int_max(1, open - 2), height, TRUE);
-	x += open;
-	MoveWindow(connect_button, x, 1, int_max(1, connect - 2), height, TRUE);
-	x += connect;
-	MoveWindow(browse_button, x, 1, int_max(1, width - close - x - 4), height, TRUE);
-	MoveWindow(close_button, width - close - 1, 1, int_max(1, close), height, TRUE);
+	for (index = 0; index < sizeof_array(toolbar_buttons); ++index) {
+		int start = x + index * span / sizeof_array(toolbar_buttons);
+		int end = x + (index + 1) * span / sizeof_array(toolbar_buttons);
+
+		MoveWindow(toolbar_buttons[index].window, start, 1, int_max(1, end - start - 1),
+			   NAV_HEIGHT - 2, TRUE);
+	}
+}
+
+static int header_control(HWND control)
+{
+	unsigned int index;
+
+	if (control == address_entry || control == address_button)
+		return 1;
+	for (index = 0; index < sizeof_array(toolbar_buttons); ++index)
+		if (control == toolbar_buttons[index].window)
+			return 1;
+	return 0;
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message,
@@ -2476,6 +2549,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		refresh_page(window);
 		return 0;
 	}
+	case WM_DRAWITEM: {
+		const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
+		struct toolbar_button *button = item->CtlType == ODT_BUTTON ? toolbar_button(item->CtlID) : NULL;
+
+		if (button && item->hwndItem == button->window) {
+			ce_toolbar_draw(item, address_editing && item->CtlID == COMMAND_GO ?
+					CE_TOOLBAR_GO : button->icon);
+			return TRUE;
+		}
+		break;
+	}
 	case WM_COMMAND: {
 		unsigned int command = LOWORD(wparam);
 
@@ -2502,8 +2586,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			break;
 		if (!finish_form_edit(window, 1))
 			return 0;
-		if (command != COMMAND_GO && command != COMMAND_ADDRESS)
+		if (command != COMMAND_GO && command != COMMAND_ADDRESS) {
 			finish_address(window);
+			if (lparam && toolbar_button(command))
+				SetFocus(window);
+		}
 		switch (command) {
 		case COMMAND_ADDRESS: edit_address(window); return 0;
 		case COMMAND_GO:
@@ -2511,10 +2598,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 				open_address(window);
 			else if (*current.url) {
 				SetFocus(window);
-				open_url(window, current.url, NAV_OPEN);
+				open_url(window, current.url, history.count ? history.selected : NAV_OPEN);
 			} else
 				edit_address(window);
 			return 0;
+		case COMMAND_STOP: stop_loading(window); return 0;
 		case COMMAND_FILE: choose_file(window); return 0;
 		case COMMAND_CONNECT: network_menu(window); return 0;
 		case COMMAND_DISCONNECT: disconnect_profile(window); return 0;
@@ -2584,7 +2672,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			finish_form_edit(window, 1);
 		return 0;
 	case FINISH_ADDRESS_EDIT:
-		if (GetFocus() != address_entry && GetFocus() != go_button)
+		if (GetFocus() != address_entry && GetFocus() != toolbar_button(COMMAND_GO)->window)
 			finish_address(window);
 		return 0;
 	case WM_TIMER:
@@ -2649,14 +2737,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			finish_address(window);
 			return 0;
 		}
-		if (wparam == VK_ESCAPE && !loading_page() && images_pending()) {
-			stop_image_request();
-			next_image = ce_page_image_count(page);
-			return 0;
-		}
-		if (wparam == VK_ESCAPE && loading_page()) {
-			cancel_request(window);
-			show_address(current.url);
+		if (wparam == VK_ESCAPE && loading_content()) {
+			stop_loading(window);
 			return 0;
 		}
 		if (!page)
@@ -2847,10 +2929,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	}
 	UpdateWindow(window);
 	while ((result = GetMessage(&message, NULL, 0, 0)) > 0) {
-		int child = message.hwnd == address_entry || message.hwnd == address_button ||
-			message.hwnd == go_button ||
-			message.hwnd == file_button || message.hwnd == connect_button ||
-			message.hwnd == browse_button || message.hwnd == close_button;
+		int child = header_control(message.hwnd);
 
 		if (form_entry && message.hwnd == form_entry && message.message == WM_KEYDOWN) {
 			const struct el_form_control *control = ce_page_form_control(page, form_entry_link);

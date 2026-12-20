@@ -27,7 +27,7 @@ ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
 NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
 	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj \
-	browser_save.obj browser_state.obj browser_xbel.obj)
+	browser_save.obj browser_state.obj browser_toolbar.obj browser_xbel.obj)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
 	ce/alternate.c ce/browser_cookie.c ce/browser_form.c ce/browser_styles.c ce/image_decode.c)
 CONVERTER = ce/build-tools/c99to89.py

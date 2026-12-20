@@ -50,6 +50,14 @@ void ce_stylesheets_cancel(struct ce_stylesheets *stylesheets)
 	}
 }
 
+void ce_stylesheets_stop(struct ce_stylesheets *stylesheets)
+{
+	if (stylesheets) {
+		ce_stylesheets_cancel(stylesheets);
+		stylesheets->next = stylesheets->count;
+	}
+}
+
 void ce_stylesheets_close(struct ce_stylesheets *stylesheets)
 {
 	int i;

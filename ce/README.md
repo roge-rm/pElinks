@@ -27,8 +27,10 @@ new line. Tab saves and moves on, and Escape cancels the current edit.
 Enter opens the selected link or activates the selected button.
 Use Up and Down to scroll, Left to go Back and Right to go Forward.
 
-Tap the hostname or press Ctrl+L to expand the address field. Press Enter
-or choose Go to load the address. Escape closes the address field.
+Tap the globe or hostname, or press Ctrl+L, to expand the address field.
+Press Enter or tap the Go arrow to load the address. Escape closes the
+address field. The toolbar has Back, Forward, Reload, Find, Bookmarks
+and Stop.
 
 pElinks uses the current TCP/IP connection. Connect can also dial a saved
 Remote Networking profile. Escape stops dialling or loading.

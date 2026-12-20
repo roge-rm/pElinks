@@ -1,0 +1,23 @@
+#ifndef PELINKS_CE_BROWSER_TOOLBAR_H
+#define PELINKS_CE_BROWSER_TOOLBAR_H
+
+#include <windows.h>
+
+enum ce_toolbar_icon {
+	CE_TOOLBAR_ADDRESS,
+	CE_TOOLBAR_BACK,
+	CE_TOOLBAR_FORWARD,
+	CE_TOOLBAR_RELOAD,
+	CE_TOOLBAR_GO,
+	CE_TOOLBAR_FIND,
+	CE_TOOLBAR_BOOKMARKS,
+	CE_TOOLBAR_STOP,
+	CE_TOOLBAR_OPEN,
+	CE_TOOLBAR_CONNECT,
+	CE_TOOLBAR_BROWSE,
+	CE_TOOLBAR_CLOSE
+};
+
+void ce_toolbar_draw(const DRAWITEMSTRUCT *item, enum ce_toolbar_icon icon);
+
+#endif

@@ -23,6 +23,7 @@ EXPORTS
     DestroyWindow @150 NONAME
     DialogBoxIndirectParamW @152 NONAME
     DispatchMessageW @154 NONAME
+    EnableWindow @168 NONAME
     EndDialog @169 NONAME
     EndPaint @172 NONAME
     EnterCriticalSection @173 NONAME

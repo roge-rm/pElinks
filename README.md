@@ -57,10 +57,11 @@ For updates, use the included `pElinks.cab` to keep your HTTPS seed and
 bookmarks. To run from CompactFlash, copy the files from the `portable`
 folder. [CAB installation](ce/CAB-INSTALL.md) · [CompactFlash and infrared PPP](ce/INSTALL.md)
 
-Tap the hostname or press Ctrl+L to enter an address. **Connect** dials
-a saved Remote Networking profile and **Open** loads a local HTML file.
-**Browse** has tabs, history, bookmarks, Find, Save Page and Show Images.
-The CE build supports HTTP, HTTPS, Gopher and Gemini.
+Tap the globe or hostname, or press Ctrl+L, to enter an address. The
+icon bar has Back, Forward, Reload, Find, Bookmarks and Stop. The folder
+opens a local HTML file, the connection icon dials a saved Remote
+Networking profile, and the menu opens Browse. The CE build supports
+HTTP, HTTPS, Gopher and Gemini.
 
 The screenshots show the [360LX section of Wikipedia’s HP 300LX article](https://en.wikipedia.org/wiki/HP_300LX#360LX)
 in [Frond](https://github.com/roge-rm/frond). The Palm TX loaded the section
