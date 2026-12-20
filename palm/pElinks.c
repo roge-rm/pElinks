@@ -121,6 +121,7 @@ static void draw_page(void)
 	FontID old_font;
 	ScrollBarType *bar;
 	const Char *caption = status;
+	const Char *title = NULL;
 
 	enable_button(MainBackButton, request || history_position > 0);
 	enable_button(MainForwardButton, !request && history_position + 1 < history_count);
@@ -163,13 +164,27 @@ static void draw_page(void)
 	SclSetScrollBar(bar, current.row, 0, maximum, visible_rows);
 	SclDrawScrollBar(bar);
 
+	if (page) {
+		title = palm_page_title(page);
+		if (!title || !*title)
+			title = current.url;
+	}
+	if (screen_width > 160) {
+		Coord width = screen_width - 160;
+
+		RctSetRectangle(&area, 0, 0, width, PageTop);
+		WinEraseRectangle(&area, 0);
+		if (!title)
+			title = "pElinks";
+		FntSetFont(boldFont);
+		draw_text(title, StrLen(title), 2, (PageTop - FntLineHeight()) / 2, width - 4);
+		FntSetFont(stdFont);
+	} else if (!caption) {
+		caption = title;
+	}
+
 	RctSetRectangle(&area, 2, screen_height - 11, screen_width - 4, 11);
 	WinEraseRectangle(&area, 0);
-	if (!caption && page) {
-		caption = palm_page_title(page);
-		if (!caption || !*caption)
-			caption = current.url;
-	}
 	if (caption)
 		draw_text(caption, StrLen(caption), 2, screen_height - 11, screen_width - 4);
 	FntSetFont(old_font);
@@ -267,7 +282,13 @@ static void step_request(void)
 
 static void size_main_form(void)
 {
+	static const UInt16 buttons[] = {
+		MainAddressButton, MainBackButton, MainForwardButton, MainReloadButton,
+		MainFindButton, MainBookmarksButton, MainStopButton
+	};
 	RectangleType bounds;
+	Coord old_width = screen_width ? screen_width : 160;
+	unsigned int i;
 	UInt32 version;
 	Boolean widescreen = FtrGet('WTAP', 2, &version) == errNone;
 
@@ -284,6 +305,15 @@ static void size_main_form(void)
 		return;
 	RctSetRectangle(&bounds, 0, 0, screen_width, screen_height);
 	WinSetWindowBounds(FrmGetWindowHandle(main_form), &bounds);
+	if (old_width != screen_width) {
+		for (i = 0; i < sizeof(buttons) / sizeof(buttons[0]); ++i) {
+			UInt16 index = FrmGetObjectIndex(main_form, buttons[i]);
+			Coord x, y;
+
+			FrmGetObjectPosition(main_form, index, &x, &y);
+			FrmSetObjectPosition(main_form, index, x + screen_width - old_width, y);
+		}
+	}
 	RctSetRectangle(&bounds, PageLeft, PageTop, page_width, page_height);
 	FrmSetObjectBounds(main_form, FrmGetObjectIndex(main_form, MainPageGadget), &bounds);
 	RctSetRectangle(&bounds, ScrollLeft + screen_width - 160, PageTop, ScrollWidth, page_height);

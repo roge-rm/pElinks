@@ -17,11 +17,23 @@ and keep bookmarks on older handhelds and slow connections.
 <details>
 <summary>The same article on other Palm devices</summary>
 
-- [Palm IIIxe](doc/screenshots/palm-iiixe.png)
-- [Palm m125](doc/screenshots/palm-m125.png)
-- [AlphaSmart Dana](doc/screenshots/dana.png)
-- [Sony CLIÉ SL10](doc/screenshots/palm-clie-sl10.png)
-- [Sony CLIÉ TG50](doc/screenshots/palm-clie-tg50.png)
+<p><strong>AlphaSmart Dana</strong></p>
+<img src="doc/screenshots/dana.png" alt="The 360LX section on the Dana, with the title at left and toolbar at right" width="560" height="160">
+
+<table>
+  <tr>
+    <th>Palm IIIxe</th>
+    <th>Palm m125</th>
+    <th>Sony CLIÉ SL10</th>
+    <th>Sony CLIÉ TG50</th>
+  </tr>
+  <tr>
+    <td><img src="doc/screenshots/palm-iiixe.png" alt="The 360LX section on the Palm IIIxe" width="160" height="160"></td>
+    <td><img src="doc/screenshots/palm-m125.png" alt="The 360LX section on the Palm m125" width="160" height="160"></td>
+    <td><img src="doc/screenshots/palm-clie-sl10.png" alt="The 360LX section on the Sony CLIÉ SL10" width="160" height="160"></td>
+    <td><img src="doc/screenshots/palm-clie-tg50.png" alt="The 360LX section on the Sony CLIÉ TG50" width="160" height="160"></td>
+  </tr>
+</table>
 
 </details>
 
@@ -33,10 +45,14 @@ Tap an underlined link to follow it and use the device’s page buttons
 to scroll. The toolbar has Back, Forward, Reload, Find, Bookmarks and Stop.
 On the TX, use the system input-area control to close the keyboard.
 
-The same PRC runs on all six listed Palm models, and the Dana uses its
-full 560 × 160 screen. The Palm build reads HTML and plain text up to
-48 KiB per page when there’s enough free heap. For Wikipedia and other
-HTTPS sites, use a local reader server that serves small pages over HTTP.
+The same PRC runs on all six listed Palm models. On the Dana’s full
+560 × 160 screen, the page title is at the top left, the toolbar is at
+the top right and status messages appear at the bottom. On narrow
+screens, the page title is at the bottom.
+
+The Palm build reads HTML and plain text up to 48 KiB per page when
+there’s enough free heap. For Wikipedia and other HTTPS sites, use a
+local reader server that serves small pages over HTTP.
 
 ## Windows CE
 
