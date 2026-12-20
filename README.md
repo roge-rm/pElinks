@@ -52,6 +52,10 @@ Tap the globe or hostname, or press Ctrl+L, to enter an address. The icon bar ha
 
 The screenshots show a local copy of the [360LX section of Wikipedia’s HP 300LX article](https://en.wikipedia.org/wiki/HP_300LX#360LX) in [Frond](https://github.com/roge-rm/frond). The article text is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
+| HP 360LX address bar |
+| --- |
+| <img src="doc/screenshots/wikipedia-address.png" alt="The address bar on the HP 360LX with the Wikipedia link to the 360LX section" width="640"> |
+
 | Palm TX |
 | --- |
 | <img src="doc/screenshots/palm-tx.png" alt="pElinks displaying Wikipedia’s 360LX section on the Palm TX" width="160" height="240"> |
