@@ -63,11 +63,9 @@ opens a local HTML file, the connection icon dials a saved Remote
 Networking profile, and the menu opens Browse. The CE build supports
 HTTP, HTTPS, Gopher and Gemini.
 
-The screenshots show the [360LX section of Wikipedia’s HP 300LX article](https://en.wikipedia.org/wiki/HP_300LX#360LX)
-in [Frond](https://github.com/roge-rm/frond). The Palm TX loaded the section
-over local HTTP. The other Palm captures use the same excerpt loaded
-locally into pElinks. The article text is available under
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The screenshots show a local copy of the [360LX section of Wikipedia’s HP 300LX article](https://en.wikipedia.org/wiki/HP_300LX#360LX)
+in [Frond](https://github.com/roge-rm/frond). The article text is available
+under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## Build from source
 
