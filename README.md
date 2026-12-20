@@ -1,68 +1,79 @@
 # pElinks
 
-pElinks is a port of [ELinks](https://github.com/rkd77/elinks) to Windows
-CE 2.0 on the HP 360LX. 
+pElinks is a small web browser for handhelds running Windows CE or
+Palm OS. It is made for reading text and following links on older
+devices and slow connections.
 
-![The HP 360LX section on Wikipedia with the compact address bar](doc/screenshots/wikipedia-360lx.png)
+## Supported devices
 
-![Editing the full Wikipedia address](doc/screenshots/wikipedia-address.png)
+| Build | Requirements | Tested devices |
+| --- | --- | --- |
+| Windows CE | Windows CE 2.0, SH-3 | HP 360LX |
+| Palm OS | Palm OS 3.5 or newer, 68k or Palm OS 5 with 68k compatibility | Palm IIIxe, Palm m125, Palm TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
 
-Screenshots from the HP 360LX in [Frond](https://github.com/roge-rm/frond).
-The [Wikipedia article text](https://en.wikipedia.org/wiki/HP_300LX#360LX)
-is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The Palm models were tested in [Frond](https://github.com/roge-rm/frond)
+with the same PRC. The Dana uses its full 560 × 160 display.
 
-## Install on the HP 360LX
+## Screenshots
 
-1. Download the 360LX ZIP and extract it on your computer. [GitHub Releases](https://github.com/roge-rm/pElinks/releases)
-2. In the extracted folder, run this with Python 3 to make your install CAB.
+![Wikipedia article on Windows CE](doc/screenshots/wikipedia-360lx.png)
 
-   ```sh
-   python3 make-cab.py personalize pElinks-private.cab
-   ```
+![A local article on the Palm TX](doc/screenshots/palm-tx.png)
+![Opening an address on the Palm IIIxe](doc/screenshots/palm-iiixe.png)
 
-3. Copy `pElinks-private.cab` to the 360LX and open it. Accept the install
-   folder, then open pElinks from Start > Programs. Set the date, time
-   and time zone before browsing over HTTPS.
+![Opening an address on the AlphaSmart Dana](doc/screenshots/dana.png)
 
-Make a separate private CAB for each device and delete it after installing.
-To update a CAB install, close pElinks and install the included `pElinks.cab`
-in the same folder. Your HTTPS seed and bookmarks stay in place.
-See the [CAB install guide](ce/CAB-INSTALL.md) for Start > Run and removal.
+Screenshots from Frond. The Windows CE screenshot shows the
+[Wikipedia article on the 360LX](https://en.wikipedia.org/wiki/HP_300LX#360LX),
+available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
-To run straight from CompactFlash, use the files in the ZIP’s `portable` folder.
-See the [CompactFlash and connection guide](ce/INSTALL.md) for that setup
-and for getting online over infrared PPP.
+## Download and install
 
-## Use it
+Get the latest files from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest)
+or the [PDA apps listing](https://hunke.ws/pda/). On an older browser,
+use the [plain HTTP download page](http://hunke.ws/pda/lite/).
 
-- Choose **Open** to open a local HTML file.
-- Tap the hostname or press Ctrl+L to expand the address field. Press
-  Enter to load the address or Escape to return to the page.
-- Choose **Connect** to dial a saved Remote Networking profile.
-- Use Tab to select links and Enter to follow them. Click or Tab into a
-  text field to edit it, then press Tab to save or Escape to cancel.
-- Use Up and Down to scroll. Left and Right go Back and Forward.
-- Choose **Browse** for history, bookmarks, Find, **Save Page** and **Show Images**.
-- Press Ctrl+T to open a tab and Ctrl+W to close it. Switch tabs from the Browse menu.
-- Use **Browse > Settings** for a proxy, saved history, persistent cookies and basic page styles.
-- Press Escape to stop loading.
+### Palm OS
 
-HTTPS uses TLS 1.2 and 1.3 on the 360LX. You can also open Gopher menus
-and Gemini capsules.
+Install the PRC with HotSync and open pElinks from the launcher. Set up
+your connection in Prefs > Network. Tap Address to open an HTTP page,
+tap an underlined link to follow it and use the page buttons to scroll.
+Find searches the open page. Bookmarks are in the menu.
 
-pElinks is a text browser for local HTML and sites that serve HTML
-directly. The CE build leaves out JavaScript. Turn on **Show Images**
-to display JPEG, PNG and the first frame of GIFs in greyscale. Images
-are off when you start pElinks.
+The Palm build reads HTML and plain text up to 16 KiB. For HTTPS sites
+such as Wikipedia, use a reader server on your local network that
+fetches the article and serves small HTML pages over HTTP.
+
+### Windows CE
+
+Download and extract the Windows CE ZIP. On your computer, run:
+
+```sh
+python3 make-cab.py personalize pElinks-private.cab
+```
+
+Copy the private CAB to the handheld and open it. Launch pElinks from
+Start > Programs. Set the date, time and time zone before using HTTPS.
+Make a separate private CAB for each device and delete it after
+installing. For updates, use the included `pElinks.cab` so your HTTPS seed
+and bookmarks stay in place.
+
+Choose Connect to dial a saved profile. Tap the hostname or press Ctrl+L
+to edit the address. Choose Open for local HTML files. Browse has the
+history, bookmarks, Find, tabs, Save Page and Show Images. Press Escape
+to stop loading. The CE build also supports HTTPS, Gopher and Gemini.
+
+See the [CAB install guide](ce/CAB-INSTALL.md) and the
+[CompactFlash and connection guide](ce/INSTALL.md) for portable use and
+infrared PPP.
 
 ## Build
 
-The CE build uses the SH3 tools from eMbedded Visual Tools 3.0 under Wine.
-See the [build instructions](ce/README.md) for the compiler and SDK setup.
-The build tools and Mbed TLS source are included in this repository.
+- [Palm OS](palm/README.md) builds one 68k PRC with prc-tools and PilRC.
+- [Windows CE](ce/README.md) uses the SH-3 tools from eMbedded Visual
+  Tools 3.0 under Wine.
 
-The [ELinks tree](upstream/) includes the renderer and the changes needed
-to build it for CE. The pElinks window, networking and CE build are in
-[ce/](ce/). pElinks is distributed under [GPLv2](upstream/COPYING).
-The [build tools](ce/build-tools/COPYING) and
-[Mbed TLS](third_party/mbedtls/LICENSE) include their own licence notices.
+The Windows CE build uses the [ELinks renderer](upstream/). pElinks is
+distributed under the [GNU GPL v2](upstream/COPYING).
+The [CE build tools](ce/build-tools/COPYING) and
+[Mbed TLS](third_party/mbedtls/LICENSE) have their own licence notices.

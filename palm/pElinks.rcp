@@ -1,0 +1,87 @@
+#include "resources.h"
+
+FORM ID MainForm AT (0 0 160 160) NOFRAME USABLE MENUID MainMenu
+BEGIN
+  BUTTON "Address" ID MainAddressButton AT (2 2 50 13)
+  BUTTON "Back" ID MainBackButton AT (54 2 32 13)
+  BUTTON "Find" ID MainFindButton AT (88 2 30 13)
+  BUTTON "Stop" ID MainStopButton AT (120 2 36 13)
+  GADGET ID MainPageGadget AT (PageLeft PageTop PageWidth PageHeight)
+  SCROLLBAR ID MainScrollBar AT (ScrollLeft PageTop ScrollWidth PageHeight) VALUE 0 MIN 0 MAX 1 PAGESIZE 1
+END
+
+MENU ID MainMenu
+BEGIN
+  PULLDOWN "Page"
+  BEGIN
+    MENUITEM "Open address..." ID MenuOpenAddress "O"
+    MENUITEM "Back" ID MenuBack "B"
+    MENUITEM "Follow link..." ID MenuFollowLink "L"
+    MENUITEM "Stop" ID MenuStop
+    MENUITEM SEPARATOR
+    MENUITEM "Find..." ID MenuFind "F"
+    MENUITEM "Find next" ID MenuFindNext "N"
+  END
+  PULLDOWN "Bookmarks"
+  BEGIN
+    MENUITEM "Add bookmark" ID MenuAddBookmark "A"
+    MENUITEM "Open bookmarks..." ID MenuBookmarks "K"
+  END
+  PULLDOWN "Options"
+  BEGIN
+    MENUITEM "About pElinks" ID MenuAbout
+  END
+END
+
+FORM ID AddressForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID AddressOK
+BEGIN
+  TITLE "Open address"
+  FIELD ID AddressField AT (6 20 141 26) USABLE EDITABLE MULTIPLELINES UNDERLINED MAXCHARS 511
+  GRAFFITISTATEINDICATOR AT (138 61)
+  BUTTON "Open" ID AddressOK AT (7 58 37 13)
+  BUTTON "Cancel" ID AddressCancel AT (49 58 42 13)
+END
+
+FORM ID FindForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID FindOK
+BEGIN
+  TITLE "Find text"
+  FIELD ID FindField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 63
+  GRAFFITISTATEINDICATOR AT (138 52)
+  BUTTON "Find" ID FindOK AT (7 49 37 13)
+  BUTTON "Cancel" ID FindCancel AT (49 49 42 13)
+END
+
+FORM ID BookmarksForm AT (3 37 154 119) MODAL USABLE DEFAULTBTNID BookmarksOpen
+BEGIN
+  TITLE "Bookmarks"
+  LIST "" ID BookmarksList AT (6 18 142 76) VISIBLEITEMS 6
+  BUTTON "Open" ID BookmarksOpen AT (6 100 38 13)
+  BUTTON "Remove" ID BookmarksRemove AT (48 100 48 13)
+  BUTTON "Cancel" ID BookmarksCancel AT (100 100 46 13)
+END
+
+ALERT ID NeedPalmOS35
+BEGIN
+  TITLE "pElinks"
+  MESSAGE "pElinks needs Palm OS 3.5 or newer."
+  BUTTONS "OK"
+END
+
+ICON
+BEGIN
+  BITMAP "icon-mono.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "icon-colour.bmp" BPP 8 TRANSPARENT 255 0 255
+  BITMAP "icon-colour-2x.bmp" BPP 16 TRANSPARENT 255 0 255 DENSITY 144
+END
+
+SMALLICON
+BEGIN
+  BITMAP "small-icon-mono.bmp" BPP 1 TRANSPARENTINDEX 0
+  BITMAP "small-icon-colour.bmp" BPP 8 TRANSPARENT 255 0 255
+  BITMAP "small-icon-colour-2x.bmp" BPP 16 TRANSPARENT 255 0 255 DENSITY 144
+END
+
+APPLICATIONICONNAME ID 1000 "pElinks"
+
+// Enable the full display on AlphaSmart Dana.
+HEX "wTap" ID 1000 0x00 0x00 0x00 0x01
