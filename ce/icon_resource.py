@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Write the 16- and 32-pixel application icons to a Win32 resource file."""
+"""Write the application icons and version to a Win32 resource file."""
 
 import argparse
 from pathlib import Path
+import re
 import struct
 
 from PIL import Image
@@ -10,6 +11,7 @@ from PIL import Image
 
 RT_ICON = 3
 RT_GROUP_ICON = 14
+RT_VERSION = 16
 APP_ICON = 1
 
 
@@ -54,6 +56,21 @@ def icon_dib(path, size):
     return header + palette + bitmap + mask
 
 
+def version_info():
+    version = (Path(__file__).resolve().parents[1] / "version.h").read_text()
+    match = re.search(r'^#define PELINKS_VERSION "(\d+)\.(\d+)\.(\d+)"$', version, re.M)
+    if not match:
+        raise ValueError("Invalid pElinks version")
+    major, minor, patch = map(int, match.groups())
+    high, low = (major << 16) | minor, patch << 16
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, high, low, high, low,
+                        0x3F, 0, 4, 1, 0, 0, 0)
+    key = "VS_VERSION_INFO\0".encode("utf-16le")
+    padding = bytes(-(6 + len(key)) % 4)
+    return struct.pack("<HHH", 6 + len(key) + len(padding) + len(fixed),
+                       len(fixed), 0) + key + padding + fixed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("small", type=Path)
@@ -69,6 +86,7 @@ def main():
             resource += record(RT_ICON, icon_id, bitmap)
             group += struct.pack("<BBBBHHIH", size, size, 16, 0, 1, 4, len(bitmap), icon_id)
         resource += record(RT_GROUP_ICON, APP_ICON, group)
+        resource += record(RT_VERSION, 1, version_info())
         args.output.write_bytes(resource)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

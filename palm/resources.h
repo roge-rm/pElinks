@@ -32,6 +32,19 @@
 #define MenuFollowLink 1108
 #define MenuForward 1109
 #define MenuReload 1110
+#define MenuSettings 1111
+#define MenuHistory 1112
+#define MenuClearHistory 1113
+#define MenuNewTab 1114
+#define MenuSwitchTab 1115
+#define MenuCloseTab 1116
+#define MenuOpenFile 1117
+#define MenuSavePage 1118
+#define MenuClearGemini 1119
+#define MenuImportBookmarks 1120
+#define MenuExportBookmarks 1121
+#define MenuProxy 1122
+#define MenuClearCookies 1123
 
 #define AddressForm 1200
 #define AddressField 1201
@@ -50,6 +63,61 @@
 #define BookmarksCancel 1404
 
 #define NeedPalmOS35 1500
+#define NeedPalmOS5 1501
+#define InvalidPairing 1502
+#define ClearGeminiAlert 1503
+#define InsecureSignIn 1504
+#define SignInSite 1505
+
+#define SettingsForm 1700
+#define SettingsDirect 1701
+#define SettingsPaired 1702
+#define SettingsPlain 1703
+#define SettingsIdentity 1704
+#define SettingsKey 1705
+#define SettingsStyles 1706
+#define SettingsExternal 1707
+#define SettingsImages 1708
+#define SettingsOK 1709
+#define SettingsCancel 1710
+#define SettingsHistory 1711
+#define SettingsCookies 1712
+
+#define HistoryForm 1800
+#define HistoryList 1801
+#define HistoryOpen 1802
+#define HistoryCancel 1803
+
+#define TabsForm 1900
+#define TabsList 1901
+#define TabsOpen 1902
+#define TabsCancel 1903
+
+#define SaveForm 2000
+#define SaveField 2001
+#define SaveOK 2002
+#define SaveCancel 2003
+
+#define ProxyForm 2100
+#define ProxyField 2101
+#define ProxyOK 2102
+#define ProxyCancel 2103
+
+#define InputForm 2200
+#define InputField 2201
+#define InputOK 2202
+#define InputCancel 2203
+
+#define WebTextForm 2500
+#define WebTextField 2501
+#define WebTextOK 2502
+#define WebTextCancel 2503
+
+#define WebChoiceForm 2520
+#define WebChoiceList 2521
+#define WebChoiceOK 2522
+#define WebChoiceCancel 2523
+#define WebFileOptions 2524
 
 #define AddressBitmap 1600
 #define BackBitmap 1601

@@ -7,7 +7,7 @@ TLS_CPP = cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute \
 	-Ice/build-tools/libc -Ice -Ice/compat -I$(CE_MBEDTLS)/include -I$(CE_MBEDTLS)/library \
 	-DPM_CE_CPP -DMBEDTLS_CONFIG_FILE='"tls_mbedtls_config.h"'
 
-$(OUT)/tls/tls.c: ce/tls.c $(CONVERTER) ce/tls.mk
+$(OUT)/tls/tls.c: ce/tls.c common/tls_ca_key.h $(CONVERTER) ce/tls.mk
 	@mkdir -p $(@D)
 	$(TLS_CPP) -MMD -MF $@.d -MT $@ $< > $@.i
 	python3 $(CONVERTER) $@.i $@

@@ -19,8 +19,8 @@ Use GNU Make, GNU cpp, Python 3 and Pillow on the build host. The
 [Mbed TLS 3.6.8 source](../third_party/mbedtls/) are included. Set
 `CE_MBEDTLS` to use a different compatible source tree.
 
-Copy `build/ce/pElinks.exe` to the 360LX or its CompactFlash card. Open
-or Ctrl+O opens a local HTML file up to 128 KB. Tab and Shift+Tab move
+Copy `build/ce/pElinks.exe` to the 360LX or its CompactFlash card.
+File > Open File or Ctrl+O opens a local HTML file up to 128 KB. Tab and Shift+Tab move
 through links and form fields. Click a text field or tab to it to type in
 place. Enter saves a single-line field. In a text area, Enter starts a
 new line. Tab saves and moves on, and Escape cancels the current edit.
@@ -35,10 +35,10 @@ and Stop.
 pElinks uses the current TCP/IP connection. Connect can also dial a saved
 Remote Networking profile. Escape stops dialling or loading.
 
-Browse opens the history, bookmarks, Find and Save Page controls.
+Browse opens the history, bookmarks and Find controls.
 Ctrl+D adds a bookmark, Ctrl+B opens bookmarks and Ctrl+H opens history.
-Press / or Ctrl+F to search the page and F3 for the next match. Ctrl+S saves
-the current web response. Browse > Bookmarks imports and exports XBEL.
+Press / or Ctrl+F to search the page and F3 for the next match. File > Save
+Page or Ctrl+S saves the current web response. Browse > Bookmarks imports and exports XBEL.
 There is room for 24 bookmarks. Imported folders are flattened into
 the bookmark list.
 
@@ -65,7 +65,7 @@ decompression. Other HTTP downloads are saved to your chosen location as
 they arrive, up to 16 MiB. The title shows the bytes received. If a
 page exceeds the rendering budget, pElinks keeps the page already open.
 
-Choose Browse > Settings > Use Page Styles for basic CSS, including
+Choose Browse > View > Use Page Styles for basic CSS, including
 hidden elements. Load External Stylesheets allows up to four additional
 requests of up to 48 KiB each. Both are off by default.
 
@@ -77,7 +77,7 @@ certificate for a host and port. pElinks stops if that certificate changes.
 Use Browse > Settings > Clear Gemini Trust after checking a certificate
 change with the capsule operator. Gemini client certificates are unsupported.
 
-Choose Browse > Show Images to load pictures below their labels. This
+Choose Browse > View > Show Images to load pictures below their labels. This
 is off when pElinks starts. Images load one at a time after the text.
 Escape stops the remaining pictures. pElinks displays up to six JPEG,
 PNG or GIF images per page. It displays the first frame of a GIF.

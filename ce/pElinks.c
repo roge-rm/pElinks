@@ -77,6 +77,7 @@
 #define COMMAND_EXPORT_BOOKMARKS 130
 #define COMMAND_CLEAR_GEMINI 131
 #define COMMAND_STOP 132
+#define COMMAND_OPEN_LOCAL 133
 #define COMMAND_PROFILE 200
 #define TAB_LIMIT 3
 #define TOOLBAR_BUTTON_WIDTH 24
@@ -137,7 +138,7 @@ static struct toolbar_button {
 	{ COMMAND_FIND, CE_TOOLBAR_FIND, L"Find" },
 	{ COMMAND_BOOKMARKS, CE_TOOLBAR_BOOKMARKS, L"Bookmarks" },
 	{ COMMAND_STOP, CE_TOOLBAR_STOP, L"Stop" },
-	{ COMMAND_FILE, CE_TOOLBAR_OPEN, L"Open file" },
+	{ COMMAND_FILE, CE_TOOLBAR_OPEN, L"File" },
 	{ COMMAND_CONNECT, CE_TOOLBAR_CONNECT, L"Connect" },
 	{ COMMAND_BROWSE, CE_TOOLBAR_BROWSE, L"Browse" },
 	{ COMMAND_CLOSE, CE_TOOLBAR_CLOSE, L"Close" }
@@ -2251,6 +2252,38 @@ static void choose_tab(HWND window)
 	end_page_action(window);
 }
 
+static void file_menu(HWND window)
+{
+	HMENU menu = CreatePopupMenu();
+	POINT point;
+
+	if (!menu)
+		return;
+	AppendMenu(menu, MF_STRING, COMMAND_OPEN_LOCAL, L"Open File...");
+	AppendMenu(menu, displayed_response() ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
+	point.x = 0;
+	point.y = NAV_HEIGHT - 1;
+	ClientToScreen(toolbar_button(COMMAND_FILE)->window, &point);
+	SetFocus(window);
+	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
+	DestroyMenu(menu);
+}
+
+static void add_view_menu(HMENU menu)
+{
+	HMENU view = CreatePopupMenu();
+
+	if (!view)
+		return;
+	AppendMenu(view, (loading_page() ? MF_GRAYED : MF_STRING) |
+		   (show_images ? MF_CHECKED : MF_UNCHECKED), COMMAND_IMAGES, L"Show Images");
+	AppendMenu(view, settings.css ? MF_CHECKED : MF_UNCHECKED, COMMAND_CSS, L"Use Page Styles");
+	AppendMenu(view, (settings.external_css ? MF_CHECKED : MF_UNCHECKED) |
+		   (settings.css ? MF_ENABLED : MF_GRAYED), COMMAND_EXTERNAL_CSS, L"Load External Stylesheets");
+	if (!AppendMenu(menu, MF_POPUP, (UINT)view, L"View"))
+		DestroyMenu(view);
+}
+
 static void add_settings_menu(HMENU menu)
 {
 	HMENU options = CreatePopupMenu();
@@ -2266,9 +2299,6 @@ static void add_settings_menu(HMENU menu)
 	AppendMenu(options, MF_STRING, COMMAND_CLEAR_HISTORY, L"Clear History");
 	AppendMenu(options, MF_STRING, COMMAND_CLEAR_COOKIES, L"Clear Cookies");
 	AppendMenu(options, MF_SEPARATOR, 0, NULL);
-	AppendMenu(options, settings.css ? MF_CHECKED : MF_UNCHECKED, COMMAND_CSS, L"Use Page Styles");
-	AppendMenu(options, (settings.external_css ? MF_CHECKED : MF_UNCHECKED) |
-		   (settings.css ? MF_ENABLED : MF_GRAYED), COMMAND_EXTERNAL_CSS, L"Load External Stylesheets");
 	AppendMenu(options, MF_STRING, COMMAND_CLEAR_GEMINI, L"Clear Gemini Trust...");
 	if (!AppendMenu(menu, MF_POPUP, (UINT)options, L"Settings"))
 		DestroyMenu(options);
@@ -2298,9 +2328,6 @@ static void browse_menu(HWND window)
 			DestroyMenu(bookmarks);
 	}
 	AppendMenu(menu, page ? MF_STRING : MF_GRAYED, COMMAND_FIND, L"Find...");
-	AppendMenu(menu, displayed_response() ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
-	AppendMenu(menu, (loading_page() ? MF_GRAYED : MF_STRING) |
-		   (show_images ? MF_CHECKED : MF_UNCHECKED), COMMAND_IMAGES, L"Show Images");
 	AppendMenu(menu, MF_SEPARATOR, 0, NULL);
 	tab_menu = CreatePopupMenu();
 	if (tab_menu) {
@@ -2310,6 +2337,7 @@ static void browse_menu(HWND window)
 		if (!AppendMenu(menu, MF_POPUP, (UINT)tab_menu, L"Tabs"))
 			DestroyMenu(tab_menu);
 	}
+	add_view_menu(menu);
 	add_settings_menu(menu);
 	point.x = 0;
 	point.y = NAV_HEIGHT - 1;
@@ -2603,7 +2631,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 				edit_address(window);
 			return 0;
 		case COMMAND_STOP: stop_loading(window); return 0;
-		case COMMAND_FILE: choose_file(window); return 0;
+		case COMMAND_FILE: file_menu(window); return 0;
+		case COMMAND_OPEN_LOCAL: choose_file(window); return 0;
 		case COMMAND_CONNECT: network_menu(window); return 0;
 		case COMMAND_DISCONNECT: disconnect_profile(window); return 0;
 		case COMMAND_RECONNECT: {

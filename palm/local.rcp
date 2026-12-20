@@ -1,0 +1,13 @@
+#include "local_resources.h"
+
+FORM ID LocalFilesForm AT (2 2 156 156) MODAL USABLE DEFAULTBTNID LocalFilesOpen
+BEGIN
+  TITLE "Open File"
+  FIELD ID LocalFilesDirectory AT (6 17 143 13) USABLE NONEDITABLE SINGLELINE
+  LIST "" ID LocalFilesList AT (6 33 143 88) VISIBLEITEMS 8 USABLE
+  BUTTON "Open" ID LocalFilesOpen AT (6 125 34 13)
+  BUTTON "Up" ID LocalFilesUp AT (44 125 26 13)
+  BUTTON "Prev" ID LocalFilesPrev AT (74 125 34 13)
+  BUTTON "Next" ID LocalFilesNext AT (112 125 36 13)
+  BUTTON "Cancel" ID LocalFilesCancel AT (6 140 44 13)
+END

@@ -1,4 +1,7 @@
 #include "resources.h"
+#include "../version.h"
+
+VERSION ID 1 PELINKS_VERSION
 
 FORM ID MainForm AT (0 0 160 160) NOFRAME USABLE MENUID MainMenu
 BEGIN
@@ -18,11 +21,14 @@ BEGIN
   PULLDOWN "Page"
   BEGIN
     MENUITEM "Open address..." ID MenuOpenAddress "O"
+    MENUITEM "Open card file..." ID MenuOpenFile
+    MENUITEM "Save page to card..." ID MenuSavePage
     MENUITEM "Back" ID MenuBack "B"
     MENUITEM "Forward" ID MenuForward
     MENUITEM "Reload" ID MenuReload "R"
     MENUITEM "Follow link..." ID MenuFollowLink "L"
     MENUITEM "Stop" ID MenuStop
+    MENUITEM "History..." ID MenuHistory
     MENUITEM SEPARATOR
     MENUITEM "Find..." ID MenuFind "F"
     MENUITEM "Find next" ID MenuFindNext "N"
@@ -31,9 +37,24 @@ BEGIN
   BEGIN
     MENUITEM "Add bookmark" ID MenuAddBookmark "A"
     MENUITEM "Open bookmarks..." ID MenuBookmarks "K"
+    MENUITEM "Import XBEL..." ID MenuImportBookmarks
+    MENUITEM "Export XBEL..." ID MenuExportBookmarks
   END
-  PULLDOWN "Options"
+  PULLDOWN "Tab"
   BEGIN
+    MENUITEM "New tab" ID MenuNewTab
+    MENUITEM "Switch tab..." ID MenuSwitchTab
+    MENUITEM "Close tab" ID MenuCloseTab
+  END
+  PULLDOWN "Prefs"
+  BEGIN
+    MENUITEM "Settings..." ID MenuSettings
+    MENUITEM "Proxy..." ID MenuProxy
+    MENUITEM "Clear history" ID MenuClearHistory
+    MENUITEM "Clear cookies" ID MenuClearCookies
+#ifdef PALM_OS5
+    MENUITEM "Clear Gemini trust..." ID MenuClearGemini
+#endif
     MENUITEM "About pElinks" ID MenuAbout
   END
 END
@@ -156,6 +177,134 @@ BEGIN
   BUTTONS "OK"
 END
 
+FORM ID SettingsForm AT (2 2 156 156) MODAL USABLE DEFAULTBTNID SettingsOK
+BEGIN
+  TITLE "Settings"
+  LABEL "HTTPS" AUTOID AT (6 17)
+#ifdef PALM_OS5
+  PUSHBUTTON "On Palm" ID SettingsDirect AT (6 29 43 13) GROUP 1
+#else
+  PUSHBUTTON "Off" ID SettingsDirect AT (6 29 43 13) GROUP 1
+#endif
+  PUSHBUTTON "Paired" ID SettingsPaired AT (51 29 42 13) GROUP 1
+  PUSHBUTTON "Plain IR" ID SettingsPlain AT (95 29 53 13) GROUP 1
+  LABEL "Pollen name" AUTOID AT (6 46)
+  FIELD ID SettingsIdentity AT (61 45 87 12) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 16
+  LABEL "Pair key" AUTOID AT (6 60)
+  FIELD ID SettingsKey AT (61 59 87 12) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 39
+  LABEL "Plain IR is unencrypted to Pollen." AUTOID AT (6 72) FONT 0
+  CHECKBOX "Use page styles" ID SettingsStyles AT (6 82 AUTO 11)
+  CHECKBOX "Load external stylesheets" ID SettingsExternal AT (6 93 AUTO 11)
+  CHECKBOX "Show images" ID SettingsImages AT (6 104 AUTO 11)
+  CHECKBOX "Save browsing history" ID SettingsHistory AT (6 115 AUTO 11)
+  CHECKBOX "Keep cookies between sessions" ID SettingsCookies AT (6 126 AUTO 11)
+  GRAFFITISTATEINDICATOR AT (138 138)
+  BUTTON "OK" ID SettingsOK AT (6 138 36 13)
+  BUTTON "Cancel" ID SettingsCancel AT (48 138 45 13)
+END
+
+FORM ID HistoryForm AT (3 28 154 130) MODAL USABLE DEFAULTBTNID HistoryOpen
+BEGIN
+  TITLE "History"
+  LIST "" ID HistoryList AT (6 18 142 87) VISIBLEITEMS 8
+  BUTTON "Open" ID HistoryOpen AT (6 111 38 13)
+  BUTTON "Cancel" ID HistoryCancel AT (100 111 46 13)
+END
+
+FORM ID TabsForm AT (3 68 154 89) MODAL USABLE DEFAULTBTNID TabsOpen
+BEGIN
+  TITLE "Tabs"
+  LIST "" ID TabsList AT (6 18 142 43) VISIBLEITEMS 4
+  BUTTON "Switch" ID TabsOpen AT (6 69 45 13)
+  BUTTON "Cancel" ID TabsCancel AT (100 69 46 13)
+END
+
+FORM ID SaveForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID SaveOK
+BEGIN
+  TITLE "Save page to card"
+  FIELD ID SaveField AT (6 20 141 26) USABLE EDITABLE MULTIPLELINES UNDERLINED MAXCHARS 511
+  GRAFFITISTATEINDICATOR AT (138 61)
+  BUTTON "Save" ID SaveOK AT (7 58 37 13)
+  BUTTON "Cancel" ID SaveCancel AT (49 58 42 13)
+END
+
+FORM ID ProxyForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID ProxyOK
+BEGIN
+  TITLE "Proxy host:port"
+  FIELD ID ProxyField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 127
+  GRAFFITISTATEINDICATOR AT (138 52)
+  BUTTON "OK" ID ProxyOK AT (7 49 37 13)
+  BUTTON "Cancel" ID ProxyCancel AT (49 49 42 13)
+END
+
+FORM ID InputForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID InputOK
+BEGIN
+  TITLE "Enter text"
+  FIELD ID InputField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 127
+  GRAFFITISTATEINDICATOR AT (138 52)
+  BUTTON "Continue" ID InputOK AT (7 49 47 13)
+  BUTTON "Cancel" ID InputCancel AT (58 49 42 13)
+END
+
+FORM ID WebTextForm AT (3 72 154 85) MODAL USABLE DEFAULTBTNID WebTextOK
+BEGIN
+  TITLE "Form text"
+  FIELD ID WebTextField AT (6 20 141 38) USABLE EDITABLE MULTIPLELINES UNDERLINED MAXCHARS 128
+  GRAFFITISTATEINDICATOR AT (138 66)
+  BUTTON "OK" ID WebTextOK AT (7 64 37 13)
+  BUTTON "Cancel" ID WebTextCancel AT (49 64 42 13)
+END
+
+FORM ID WebChoiceForm AT (3 29 154 129) MODAL USABLE DEFAULTBTNID WebChoiceOK
+BEGIN
+  TITLE "Choose an option"
+  LIST "" ID WebChoiceList AT (6 18 142 88) VISIBLEITEMS 8
+  BUTTON "OK" ID WebChoiceOK AT (6 109 38 13)
+  BUTTON "Cancel" ID WebChoiceCancel AT (100 109 46 13)
+END
+
+ALERT ID WebFileOptions
+BEGIN
+  TITLE "File selected"
+  MESSAGE "Change or clear the file for this field?"
+  BUTTONS "Change" "Clear" "Cancel"
+END
+
+ALERT ID NeedPalmOS5
+BEGIN
+  TITLE "pElinks"
+  MESSAGE "This build needs Palm OS 5 or newer. Install the 68k PRC."
+  BUTTONS "OK"
+END
+
+ALERT ID InsecureSignIn
+BEGIN
+  TITLE "Unencrypted sign-in"
+  MESSAGE "Sign in to ^1? The password will cross an unencrypted connection."
+  BUTTONS "Continue" "Cancel"
+END
+
+ALERT ID SignInSite
+BEGIN
+  TITLE "Sign in"
+  MESSAGE "Sign in to ^1?"
+  BUTTONS "Continue" "Cancel"
+END
+
+ALERT ID ClearGeminiAlert
+BEGIN
+  TITLE "Clear Gemini trust"
+  MESSAGE "Forget all saved Gemini certificates?"
+  BUTTONS "Clear" "Cancel"
+END
+
+ALERT ID InvalidPairing
+BEGIN
+  TITLE "Pollen pairing"
+  MESSAGE "Enter the device name and pairing key shown by Pollen."
+  BUTTONS "OK"
+END
+
 ICON
 BEGIN
   BITMAP "icon-mono.bmp" BPP 1 TRANSPARENTINDEX 0
@@ -174,3 +323,6 @@ APPLICATIONICONNAME ID 1000 "pElinks"
 
 // Enable the full display on AlphaSmart Dana.
 HEX "wTap" ID 1000 0x00 0x00 0x00 0x01
+
+#include "local.rcp"
+#include "secret.rcp"

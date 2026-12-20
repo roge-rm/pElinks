@@ -7,10 +7,30 @@
 
 #include "image_decode.h"
 
+#ifdef PALM_IMAGE_DECODE
+#include <MemoryMgr.h>
+
+#define IMAGE_BYTE_LIMIT (32U * 1024)
+#define IMAGE_DIMENSION_LIMIT 512
+#define IMAGE_PIXEL_LIMIT (48U * 1024)
+#define DECODE_ALLOCATION_LIMIT (96U * 1024)
+
+/* The decoder uses 32-bit int. Palm libc's memset takes a 16-bit int. */
+static void *decode_memset(void *memory, int value, size_t size)
+{
+	MemSet(memory, size, value);
+	return memory;
+}
+
+/* GCC also emits memset for zero-initialized arrays. */
+asm(".set memset, decode_memset");
+#define memset decode_memset
+#else
 #define IMAGE_BYTE_LIMIT (256U * 1024)
 #define IMAGE_DIMENSION_LIMIT 1024
 #define IMAGE_PIXEL_LIMIT (256U * 1024)
 #define DECODE_ALLOCATION_LIMIT (1536U * 1024)
+#endif
 
 union decode_allocation {
 	double alignment;
@@ -49,9 +69,23 @@ static void *decode_resize(void *memory, size_t size)
 	size += sizeof(*block);
 	if (size > DECODE_ALLOCATION_LIMIT - (decode_bytes - old_size))
 		return NULL;
+#ifdef PALM_IMAGE_DECODE
+	if (!block || size > old_size) {
+		union decode_allocation *replacement = malloc(size);
+
+		if (!replacement)
+			return NULL;
+		if (block) {
+			memcpy(replacement, block, old_size);
+			free(block);
+		}
+		block = replacement;
+	}
+#else
 	block = realloc(block, size);
 	if (!block)
 		return NULL;
+#endif
 	block->size = size;
 	decode_bytes = decode_bytes - old_size + size;
 	return block + 1;
@@ -81,6 +115,7 @@ static int image_size_ok(int width, int height)
 		(unsigned int)width * height <= IMAGE_PIXEL_LIMIT;
 }
 
+#ifndef PALM_IMAGE_DECODE
 static void scale_image(unsigned char *output, int width, int height,
 			const unsigned char *source, int src_width, int src_height)
 {
@@ -137,3 +172,33 @@ unsigned char *ce_image_decode(const char *data, unsigned int length, int width,
 	stbi_image_free(source);
 	return output;
 }
+
+#else
+unsigned char *palm_image_pixels(const char *data, unsigned long length, short components,
+				 short *width, short *height)
+{
+	const unsigned char *input = (const unsigned char *)data;
+	unsigned char *pixels;
+	int src_width, src_height, channels;
+
+	if (!data || !length || length > IMAGE_BYTE_LIMIT ||
+	    !stbi_info_from_memory(input, length, &src_width, &src_height, &channels) ||
+	    !image_size_ok(src_width, src_height))
+		return NULL;
+	pixels = stbi_load_from_memory(input, length, &src_width, &src_height, &channels, components);
+	if (pixels && !image_size_ok(src_width, src_height)) {
+		stbi_image_free(pixels);
+		return NULL;
+	}
+	if (pixels) {
+		*width = src_width;
+		*height = src_height;
+	}
+	return pixels;
+}
+
+void palm_image_pixels_free(void *pixels)
+{
+	stbi_image_free(pixels);
+}
+#endif

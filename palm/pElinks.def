@@ -1,1 +1,2 @@
 application { "pElinks" pEln stack = 8192 }
+multiple code { "http" "local" "reader" "image" "pollen" }

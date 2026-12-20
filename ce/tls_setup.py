@@ -69,7 +69,7 @@ def pem_certificates(path):
             for block in re.findall(pattern, content, re.DOTALL)]
 
 
-def make_bundle(output, source):
+def bundle_bytes(source):
     if source is None:
         certs = ssl.create_default_context().get_ca_certs(binary_form=True)
     else:
@@ -87,7 +87,11 @@ def make_bundle(output, source):
         pack.extend(der)
     if len(pack) > 512 * 1024:
         raise ValueError("CA pack exceeds the pElinks size limit")
-    output.write_bytes(pack)
+    return bytes(pack)
+
+
+def make_bundle(output, source):
+    output.write_bytes(bundle_bytes(source))
 
 
 def make_seed(output):

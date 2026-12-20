@@ -62,7 +62,7 @@ $(OUT)/%.lib: ce/%.def ce/Makefile | $(OUT)
 
 include ce/tls.mk
 
-$(OUT)/pElinks-icon.res: ce/icons/pElinks-16.png ce/icons/pElinks-32.png ce/icon_resource.py | $(OUT)
+$(OUT)/pElinks-icon.res: ce/icons/pElinks-16.png ce/icons/pElinks-32.png ce/icon_resource.py version.h | $(OUT)
 	python3 ce/icon_resource.py $< ce/icons/pElinks-32.png $@
 
 $(OUT)/pElinks-icon.obj: $(OUT)/pElinks-icon.res

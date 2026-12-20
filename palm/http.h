@@ -7,8 +7,20 @@
 
 struct palm_http;
 
+enum palm_http_asset {
+	PALM_HTTP_PAGE,
+	PALM_HTTP_IMAGE,
+	PALM_HTTP_STYLESHEET
+};
+
+void palm_http_use_pollen(Boolean enabled);
+Boolean palm_http_set_proxy(const Char *address);
+
 enum palm_http_state {
 	PALM_HTTP_PENDING,
+	PALM_HTTP_INPUT,
+	PALM_HTTP_DOWNLOAD,
+	PALM_HTTP_AUTH,
 	PALM_HTTP_DONE,
 	PALM_HTTP_FAILED
 };
@@ -18,11 +30,30 @@ Boolean palm_url_resolve(const Char *base, const Char *reference,
 			 Char output[PALM_URL_CAPACITY]);
 
 struct palm_http *palm_http_start(const Char *url, const Char **error);
+struct palm_http *palm_http_start_post(const Char *url, const Char *body, const Char **error);
+/* On success the request takes ownership of the MemPtrNew buffer. */
+struct palm_http *palm_http_start_multipart(const Char *url, Char *body, UInt32 length,
+					  const Char *content_type, const Char **error);
+struct palm_http *palm_http_start_asset(const Char *url, enum palm_http_asset asset,
+					const Char **error);
+void palm_http_set_origin(struct palm_http *request, const Char *url);
 enum palm_http_state palm_http_step(struct palm_http *request);
 void palm_http_close(struct palm_http *request);
+Boolean palm_http_download(struct palm_http *request, const Char *path, const Char **error);
+Boolean palm_http_saved(const struct palm_http *request);
+UInt32 palm_http_downloaded(const struct palm_http *request);
+void palm_http_auth_host(const struct palm_http *request, Char host[PALM_URL_CAPACITY]);
+Boolean palm_http_auth_encrypted(const struct palm_http *request);
+Boolean palm_http_authorize(struct palm_http *request, const Char *user, const Char *password);
+void palm_http_clear_auth(void);
+void palm_http_private_query(struct palm_http *request);
 
 const Char *palm_http_url(const struct palm_http *request);
 const Char *palm_http_body(const struct palm_http *request);
+#ifdef PALM_OS5
+const Char *palm_http_gemini_input(const struct palm_http *request, Boolean *secret);
+#endif
+Char *palm_http_take_body(struct palm_http *request);
 UInt16 palm_http_length(const struct palm_http *request);
 Boolean palm_http_is_html(const struct palm_http *request);
 const Char *palm_http_error(const struct palm_http *request);
