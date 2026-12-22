@@ -4,42 +4,40 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 
 <img src="doc/screenshots/wikipedia-360lx.png" alt="pElinks displaying Wikipedia’s 360LX section on the HP 360LX" width="640">
 
-[Quick start](#quick-start) · [Devices](#supported-devices) · [Palm OS](#palm-os) · [Windows CE](#windows-ce) · [Windows Mobile](#windows-mobile) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
+[Quick start](#quick-start) · [Devices](#supported-devices) · [Install](#install) · [Browse](#browse) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
 
 ## Quick start
 
 1. Download the Palm OS PRC, Windows CE ZIP or Windows Mobile ZIP from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest), the [PDA apps listing](https://hunke.ws/pda/#pelinks) or the [plain HTTP downloads](http://hunke.ws/pda/lite/pelinks.html).
-2. Follow the instructions for [Palm OS](#palm-os), [Windows CE](#windows-ce) or [Windows Mobile](#windows-mobile).
-3. Set up your connection and enter an address.
+2. [Install it](#install) on your device.
+3. Set up your connection and [enter an address](#browse).
 
 ## Supported devices
 
-| Platform | Download | Devices tested in Frond |
-| --- | --- | --- |
-| Palm OS 3.5 or newer with 68k support | 68k PRC | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
-| Palm OS 5 or newer on ARM | ARM PRC | Palm TX |
-| Windows CE 2.0 on SH-3 | Windows CE ZIP | HP 360LX |
-| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | [Windows Mobile ZIP](https://github.com/roge-rm/pElinks/releases/download/v0.12.0/pElinks-0.12.0-Windows-Mobile.zip) | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
+| Platform | Download | Protocols | Tested in Frond |
+| --- | --- | --- | --- |
+| Palm OS 3.5 or newer with 68k support | 68k PRC | HTTP, Gopher, HTTPS through Pollen | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
+| Palm OS 5 or newer on ARM | ARM PRC | HTTP, Gopher, HTTPS, Gemini | Palm TX |
+| Windows CE 2.0 on SH-3 | Windows CE ZIP | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
+| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
 
-The 68k PRC runs on all six listed Palm models. The ARM PRC adds on-device HTTPS and Gemini.
+Everything was tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. On Windows Mobile:
 
-In Frond, the Windows Mobile build opened and reflowed local HTML on both systems. Windows Mobile 6.5 Professional kept a typed address during rotation and restored the bottom, two-row toolbar after a restart. The bottom toolbar stayed above the on-screen keyboard. The 6.5 build also passed CAB installation and upgrade, HTTP browsing and HTTPS certificate checks in Frond. Physical devices were not tested for this release.
+- Both systems opened and reflowed local HTML.
+- 6.5 Professional passed CAB installation and upgrade, HTTP browsing and HTTPS certificate checks.
+- 6.5 Professional kept a typed address during rotation and restored the bottom, two-row toolbar after a restart. The bottom toolbar stayed above the on-screen keyboard.
 
-## Palm OS
+## Install
 
-1. Install the PRC with HotSync and open pElinks from the launcher. For direct HTTPS and Gemini on the ARM build, install the CA database and make a private seed for your Palm. [Palm installation](palm/README.md#install)
-2. Set up your connection in **Prefs > Network**.
-3. Tap the globe or choose **Page > Open address**, then enter an address.
+### Palm OS
 
-Tap an underlined link to follow it and use the device’s page buttons to scroll. The toolbar has Back, Forward, Reload, Find, Bookmarks and Stop. On the TX, use the system input-area control to close the keyboard.
+1. Install the PRC with HotSync and open pElinks from the launcher.
+2. For direct HTTPS and Gemini on the ARM build, install the CA database and make a private seed for your Palm. [Palm installation](palm/README.md#install)
+3. Set up your connection in **Prefs > Network**. [Palm network setup](palm/README.md#connect)
 
-On the Dana’s full 560 × 160 screen, the page title is at the top left, the toolbar is at the top right and status messages appear at the bottom. On narrow screens, the page title is at the bottom.
+For HTTPS through Pollen, choose **Paired** or **Plain IR** in **Prefs > Settings**. In **Plain IR**, the link to Pollen is unencrypted.
 
-Both Palm builds support HTTP and Gopher. For HTTPS through Pollen, choose **Paired** or **Plain IR** in **Prefs > Settings**. In **Plain IR**, the link to Pollen is unencrypted. [Palm network setup](palm/README.md#connect)
-
-Use **Prefs > Settings** for page styles, external stylesheets, images, cookies and saved browsing history. Use **Tab** to switch between pages. Tap a form field to edit it, then tap Submit. On a Palm with a storage card, open or save pages and downloads, upload files and import or export XBEL bookmarks.
-
-## Windows CE
+### Windows CE
 
 1. Extract the Windows CE ZIP and run this command on your computer:
 
@@ -52,35 +50,64 @@ Use **Prefs > Settings** for page styles, external stylesheets, images, cookies 
 
 For updates, use the included `pElinks.cab` to keep your HTTPS seed and bookmarks. To run from CompactFlash, copy the files from the `portable` folder. [CAB installation](ce/CAB-INSTALL.md) · [CompactFlash and infrared PPP](ce/INSTALL.md)
 
-Tap the globe or hostname, or press Ctrl+L, to enter an address. The icon bar has Back, Forward, Reload, Find, Bookmarks and Stop. Use the folder menu to open a local HTML file or save the current page. The connection icon dials a saved Remote Networking profile. Use **Browse > View** for images, page styles and external stylesheets. Ctrl+O opens a local file and Ctrl+S saves the current page. The CE build supports HTTP, HTTPS, Gopher and Gemini.
+### Windows Mobile
+
+1. Install the ARM ZIP with the [CAB instructions](ce/CAB-INSTALL.md), or copy the [portable files](ce/MOBILE-INSTALL.md) to the device.
+2. Connect to your network in Windows Mobile.
+
+## Browse
+
+Tap an underlined link to follow it.
+
+| | Palm OS | Windows CE | Windows Mobile |
+| --- | --- | --- | --- |
+| Enter an address | Tap the globe or choose **Page > Open address** | Tap the globe or hostname, or press Ctrl+L | Tap the address and type with the on-screen keyboard |
+| Toolbar | Back, Forward, Reload, Find, Bookmarks and Stop | Back, Forward, Reload, Find, Bookmarks and Stop | Back, Forward and one button that changes between **Go**, **Reload** and **Stop** |
+| Files | Open or save pages and downloads, upload files and import or export XBEL bookmarks on a storage card | The folder menu opens a local HTML file or saves the current page. Ctrl+O opens, Ctrl+S saves | **Browse** has files, connections, history, bookmarks, Find, tabs and settings |
+| Settings | **Prefs > Settings** for page styles, external stylesheets, images, cookies and saved browsing history | **Browse > View** for images, page styles and external stylesheets | **Browse > View** for images, page styles and external stylesheets |
+
+### Palm OS
+
+- Use the device's page buttons to scroll and **Tab** to switch between pages.
+- Tap a form field to edit it, then tap Submit.
+- On the TX, use the system input-area control to close the keyboard.
+- On the Dana's full 560 × 160 screen, the page title is at the top left, the toolbar is at the top right and status messages appear at the bottom. On narrow screens, the page title is at the bottom.
+
+### Windows CE
+
+The connection icon dials a saved Remote Networking profile.
 
 ### Windows Mobile
 
-Use the ARM ZIP with the [CAB instructions](ce/CAB-INSTALL.md), or copy the [portable files](ce/MOBILE-INSTALL.md) to the device. Connect to your network in Windows Mobile, tap the address and type with the on-screen keyboard. Use the scrollbar to move through a page. The page and toolbar fit the screen when you switch between portrait and landscape.
-
-Use **Back** and **Forward** to move between pages. In the one-row layout, the button beside the address changes between **Go**, **Reload** and **Stop**. Open **Browse** for files, connections, history, bookmarks, Find, tabs and settings. **Browse > View** controls images, page styles and external stylesheets.
-
-The toolbar starts as one row at the top. In **Browse > Settings > Toolbar**, choose **Top** or **Bottom** and **One Row** or **Two Rows**. The second row adds Find, Bookmarks, Stop, File, Connect and Close shortcuts. pElinks saves both choices.
-
-| Portrait with one toolbar row at the top | Landscape with two toolbar rows at the bottom |
-| --- | --- |
-| <img src="doc/screenshots/windows-mobile-portrait.png" alt="The HP 360LX Wikipedia section in portrait on Windows Mobile, with one toolbar row at the top" width="240"> | <img src="doc/screenshots/windows-mobile-landscape.png" alt="The same page reflowed in landscape on Windows Mobile, with two toolbar rows at the bottom" width="320"> |
+- Use the scrollbar to move through a page.
+- The toolbar starts as one row at the top. In **Browse > Settings > Toolbar**, choose **Top** or **Bottom** and **One Row** or **Two Rows**. The second row adds Find, Bookmarks, Stop, File, Connect and Close shortcuts. pElinks saves both choices.
+- The page and toolbar fit the screen when you switch between portrait and landscape.
 
 ## Screenshots
 
 The screenshots show pElinks in [Frond](https://github.com/roge-rm/frond) with a copy of the [360LX section of Wikipedia’s HP 300LX article](https://en.wikipedia.org/wiki/HP_300LX#360LX). The article text is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
-| HP 360LX address bar |
+### HP 360LX
+
+| Address bar |
 | --- |
 | <img src="doc/screenshots/wikipedia-address.png" alt="The address bar on the HP 360LX with the Wikipedia link to the 360LX section" width="640"> |
 
-| HP 360LX folder menu |
+| Folder menu |
 | --- |
 | <img src="doc/screenshots/ce-file-menu.png" alt="The Windows CE folder menu with Open File and Save Page" width="640"> |
 
-| HP 360LX View menu |
+| View menu |
 | --- |
 | <img src="doc/screenshots/ce-view-menu.png" alt="Browse > View with Show Images, Use Page Styles and Load External Stylesheets" width="640"> |
+
+### Windows Mobile
+
+| Portrait, one toolbar row at the top | Landscape, two toolbar rows at the bottom |
+| --- | --- |
+| <img src="doc/screenshots/windows-mobile-portrait.png" alt="The HP 360LX Wikipedia section in portrait on Windows Mobile, with one toolbar row at the top" width="240"> | <img src="doc/screenshots/windows-mobile-landscape.png" alt="The same page reflowed in landscape on Windows Mobile, with two toolbar rows at the bottom" width="320"> |
+
+### Palm OS
 
 | Palm TX over HTTPS | Palm TX settings |
 | --- | --- |
