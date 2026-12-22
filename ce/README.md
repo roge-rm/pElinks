@@ -1,4 +1,6 @@
-# pElinks for Windows CE 2.0
+# pElinks for Windows CE and Windows Mobile
+
+## Build for the HP 360LX
 
 From the repository root, build the SH3 executable for the HP 360LX.
 
@@ -117,3 +119,44 @@ different PEM bundle, pass `--pem PATH`. Keep the seed private and
 generate a new one for each device. pElinks updates it before an HTTPS
 connection, so it needs write access to that file. Set the date and time
 on the 360LX before using HTTPS.
+
+## Build for Windows Mobile
+
+The ARM build targets Windows Mobile 2003 through 6.5 on touchscreen
+devices. Use the ARM compiler and Pocket PC SDK from Microsoft's
+eMbedded Visual Tools 3.0 CDs. Use Wine with GNU Make, GNU cpp, Python 3,
+Pillow and 7-Zip on the build host.
+
+Set `CD1` and `CD2` to the paths of the two CD images and extract the
+tools into a Wine prefix for this build.
+
+```sh
+export CE_PREFIX="$HOME/.wine-evc3-mobile"
+mkdir -p "$CE_PREFIX/drive_c/evc3"
+7z x -o"$CE_PREFIX/drive_c/evc3" "$CD1" 'WCE/WCE300/BIN/*'
+7z x -o"$CE_PREFIX/drive_c/evc3" "$CD2" \
+    'POCKTSDK/PROGRAM FILES/INCLUDE/*' \
+    'POCKTSDK/PROGRAM FILES/LIB/ARM/*' \
+    'POCKTSDK/PROGRAM FILES/SUPPORT/ACTIVESYNCSDK/WINDOWS CE APPLICATION INSTALLATION/CABWIZ/*'
+make -f ce/Makefile CE_TARGET=mobile
+```
+
+Build the portable ZIP from `build/mobile/pElinks.exe`. Give the path,
+source and date of the public CA bundle you want to include.
+
+```sh
+python3 ce/package.py build/mobile/pElinks-portable.zip \
+    --exe build/mobile/pElinks.exe --ca-pem public-roots.pem \
+    --ca-source "$CA_SOURCE" --ca-date "$CA_DATE"
+```
+
+Build the install ZIP with the ARM CAB, private first-install helper and
+portable files.
+
+```sh
+python3 ce/cab.py build --include-portable --wine-prefix "$CE_PREFIX" \
+    build/mobile/pElinks-portable.zip build/mobile/pElinks-Windows-Mobile.zip
+```
+
+Follow the [CAB instructions](CAB-INSTALL.md) to install the app or the
+[portable instructions](MOBILE-INSTALL.md) to run it from a folder or card.

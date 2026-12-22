@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a portable pElinks ZIP for the HP 360LX."""
+"""Make a portable pElinks ZIP for Windows CE or Windows Mobile."""
 
 import argparse
 from datetime import date
@@ -27,9 +27,13 @@ def check_executable(image):
     magic = struct.unpack_from("<H", image, pe + 24)[0]
     version = struct.unpack_from("<HH", image, pe + 72)
     subsystem = struct.unpack_from("<H", image, pe + 92)[0]
-    if (machine != 0x1A2 or optional_size < 70 or flags & 0x2000
-            or magic != 0x10B or version != (2, 0) or subsystem != 9):
-        raise ValueError("Expected a Windows CE 2.0 SH3 executable")
+    if (optional_size < 70 or flags & 0x2000 or magic != 0x10B or subsystem != 9):
+        raise ValueError("Expected a Windows CE GUI executable")
+    if (machine, version) == (0x1A2, (2, 0)):
+        return "sh3"
+    if (machine, version) == (0x1C0, (4, 20)):
+        return "mobile"
+    raise ValueError("Expected a Windows CE 2.0 SH-3 or Windows Mobile ARM executable")
 
 
 def stb_notice():
@@ -41,7 +45,7 @@ def stb_notice():
 
 def write_package(args):
     executable = args.exe.read_bytes()
-    check_executable(executable)
+    target = check_executable(executable)
     if not args.ca_source.strip() or len(args.ca_source.splitlines()) != 1:
         raise ValueError("Describe the public CA source on one line")
     original_pem = args.ca_pem.read_bytes()
@@ -61,7 +65,7 @@ def write_package(args):
         "pElinks.exe": executable,
         "pElinks.ca": trust_pack,
         "CA-SOURCE.txt": ca_notice,
-        "INSTALL.md": (ROOT / "ce/INSTALL.md").read_bytes(),
+        "INSTALL.md": (ROOT / "ce" / ("MOBILE-INSTALL.md" if target == "mobile" else "INSTALL.md")).read_bytes(),
         "tls_setup.py": (ROOT / "ce/tls_setup.py").read_bytes(),
         "notices/AUTHORS": (UPSTREAM / "AUTHORS").read_bytes(),
         "notices/ELinks-COPYING.txt": (UPSTREAM / "COPYING").read_bytes(),

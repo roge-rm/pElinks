@@ -36,4 +36,11 @@ int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_contro
 		   int codepage, struct ce_form_submission *result);
 void ce_form_submission_free(struct ce_form_submission *submission);
 
+#ifdef PELINKS_WINDOWS_MOBILE
+struct document;
+int ce_form_same_control(const struct el_form_control *a, const struct el_form_control *b);
+int ce_form_copy_edits(struct ce_form_edit **destination, const struct ce_form_edit *source,
+		       const struct document *document);
+#endif
+
 #endif

@@ -4,12 +4,27 @@
 #include <stdlib.h>
 #include <limits.h>
 
+/* The Pocket PC SDK defines these as macros in stdlib.h. */
+#ifdef PELINKS_WINDOWS_MOBILE
+#undef isalnum
+#undef isalpha
+#undef iscntrl
+#undef isdigit
+#undef isprint
+#undef isspace
+#undef isupper
+#undef isxdigit
+#endif
+
 #include "browser_memory.h"
 #include "compat/ctype.h"
 #include "compat/errno.h"
 #include "compat/stdlib_extra.h"
 
 #pragma function(memcpy, strcpy)
+#ifdef PELINKS_WINDOWS_MOBILE
+#pragma function(memset, memcmp, strlen, strcmp)
+#endif
 
 int errno;
 

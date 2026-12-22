@@ -96,7 +96,7 @@ def build_cab(directory, args, files, template):
     directory.mkdir()
     for name in ("pElinks.exe", "pElinks.ca"):
         (directory / name).write_bytes(files[name])
-    inf = (HERE / "pElinks.inf").read_text(encoding="ascii")
+    inf = args.inf.read_text(encoding="ascii")
     if template:
         inf = inf.replace("pElinks.ca=1", "pElinks.ca=1\npElinks.new=1")
         inf = inf.replace("pElinks.ca,,,0", "pElinks.ca,,,0\npElinks.new,,,0")
@@ -126,7 +126,18 @@ def build(args):
 
     with ZipFile(args.portable) as portable:
         files = {name: portable.read(name) for name in ("pElinks.exe", "pElinks.ca")}
-        check_executable(files["pElinks.exe"])
+        target = check_executable(files["pElinks.exe"])
+        if target == "mobile":
+            args.inf = HERE / "pElinks-mobile.inf"
+            default_prefix = ".wine-evc3-mobile"
+            default_cabwiz = (r"C:\evc3\POCKTSDK\PROGRAM FILES\SUPPORT\ACTIVESYNCSDK"
+                              r"\WINDOWS CE APPLICATION INSTALLATION\CABWIZ\CABWIZ.EXE")
+        else:
+            args.inf = HERE / "pElinks.inf"
+            default_prefix = ".wine-evc3"
+            default_cabwiz = r"C:\evc3\cd2\HPC30SDK\APPINST\BIN\CABWIZ.EXE"
+        args.wine_prefix = (args.wine_prefix or Path.home() / default_prefix).resolve()
+        args.cabwiz = args.cabwiz or default_cabwiz
         if not files["pElinks.ca"].startswith(b"PLCA0002"):
             raise ValueError("Expected a pElinks public CA bundle")
         portable_files = {}
@@ -155,9 +166,9 @@ def main():
     make_kit.add_argument("portable", type=Path)
     make_kit.add_argument("output", type=Path)
     make_kit.add_argument("--include-portable", action="store_true",
-                          help="include the files for running from CompactFlash")
-    make_kit.add_argument("--wine-prefix", type=Path, default=Path.home() / ".wine-evc3")
-    make_kit.add_argument("--cabwiz", default=r"C:\evc3\cd2\HPC30SDK\APPINST\BIN\CABWIZ.EXE")
+                          help="include the files for running without a CAB install")
+    make_kit.add_argument("--wine-prefix", type=Path)
+    make_kit.add_argument("--cabwiz")
     make_kit.set_defaults(run=build)
     private = commands.add_parser("personalize", help="generate a CAB with a seed for one device")
     private.add_argument("output", type=Path)

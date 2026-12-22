@@ -28,6 +28,10 @@ struct ce_page {
 	struct ce_form_edit *edits;
 	struct ce_inline_image images[CE_PAGE_IMAGE_LIMIT];
 	int image_count;
+#ifdef PELINKS_WINDOWS_MOBILE
+	char *local_source;
+	unsigned int local_length;
+#endif
 };
 
 static void draw_form(struct ce_page *page, const struct el_form_control *control,
@@ -195,6 +199,9 @@ void ce_close_page(struct ce_page *page)
 
 	if (!page)
 		return;
+#ifdef PELINKS_WINDOWS_MOBILE
+	free(page->local_source);
+#endif
 	if (page->document) {
 		ce_form_reset(&page->edits, NULL);
 		object_unlock(page->document);
@@ -470,3 +477,51 @@ int ce_page_form_submit(const struct ce_page *page, const struct el_form_control
 {
 	return ce_form_submit(page->edits, control, page->document->cp, submission);
 }
+
+#ifdef PELINKS_WINDOWS_MOBILE
+int ce_page_render_width(const struct ce_page *page)
+{
+	return page->document->options.document_width;
+}
+
+void ce_page_take_local_source(struct ce_page *page, char *source, unsigned int length)
+{
+	free(page->local_source);
+	page->local_source = source;
+	page->local_length = length;
+}
+
+char *ce_page_local_source(const struct ce_page *page, unsigned int *length)
+{
+	*length = page->local_length;
+	return page->local_source;
+}
+
+void ce_page_move_local_source(struct ce_page *page, struct ce_page *previous)
+{
+	page->local_source = previous->local_source;
+	page->local_length = previous->local_length;
+	previous->local_source = NULL;
+}
+
+int ce_page_copy_form_state(struct ce_page *page, const struct ce_page *previous, int *edit_link)
+{
+	const struct el_form_control *active = ce_page_form_control(previous, *edit_link);
+	int link;
+
+	if (!ce_form_copy_edits(&page->edits, previous->edits, page->document))
+		return 0;
+
+	for (link = 0; link < ce_page_link_count(page); ++link) {
+		const struct el_form_control *control = ce_page_form_control(page, link);
+
+		if (!control)
+			continue;
+		if (active && ce_form_same_control(control, active))
+			*edit_link = link;
+		if (page->edits)
+			draw_form(page, control, page_link(page, link));
+	}
+	return !active || ce_form_same_control(ce_page_form_control(page, *edit_link), active);
+}
+#endif

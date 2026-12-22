@@ -19,6 +19,15 @@ struct ce_dns_query {
 
 static LONG dns_workers;
 
+#ifdef PELINKS_WINDOWS_MOBILE
+int ce_net_startup(void)
+{
+	WSADATA data;
+
+	return WSAStartup(MAKEWORD(1, 1), &data) == 0;
+}
+#endif
+
 static void release_query(struct ce_dns_query *query)
 {
 	if (InterlockedDecrement(&query->references) == 0)

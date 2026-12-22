@@ -1,15 +1,15 @@
 # pElinks
 
-A small browser for Palm OS and Windows CE. Read web pages, follow links and keep bookmarks on older handhelds and slow connections.
+A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, follow links and keep bookmarks on older handhelds and slow connections.
 
 <img src="doc/screenshots/wikipedia-360lx.png" alt="pElinks displaying Wikipedia’s 360LX section on the HP 360LX" width="640">
 
-[Quick start](#quick-start) · [Devices](#supported-devices) · [Palm OS](#palm-os) · [Windows CE](#windows-ce) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
+[Quick start](#quick-start) · [Devices](#supported-devices) · [Palm OS](#palm-os) · [Windows CE](#windows-ce) · [Windows Mobile](#windows-mobile) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Download the 68k or ARM PRC for Palm OS, or the Windows CE ZIP, from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest), the [PDA apps listing](https://hunke.ws/pda/#pelinks) or the [plain HTTP downloads](http://hunke.ws/pda/lite/pelinks.html).
-2. Follow the instructions for [Palm OS](#palm-os) or [Windows CE](#windows-ce).
+1. Download the Palm OS PRC, Windows CE ZIP or Windows Mobile ZIP from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest), the [PDA apps listing](https://hunke.ws/pda/#pelinks) or the [plain HTTP downloads](http://hunke.ws/pda/lite/pelinks.html).
+2. Follow the instructions for [Palm OS](#palm-os), [Windows CE](#windows-ce) or [Windows Mobile](#windows-mobile).
 3. Set up your connection and enter an address.
 
 ## Supported devices
@@ -19,8 +19,11 @@ A small browser for Palm OS and Windows CE. Read web pages, follow links and kee
 | Palm OS 3.5 or newer with 68k support | 68k PRC | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
 | Palm OS 5 or newer on ARM | ARM PRC | Palm TX |
 | Windows CE 2.0 on SH-3 | Windows CE ZIP | HP 360LX |
+| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | [Windows Mobile ZIP](https://github.com/roge-rm/pElinks/releases/download/v0.12.0/pElinks-0.12.0-Windows-Mobile.zip) | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
 
 The 68k PRC runs on all six listed Palm models. The ARM PRC adds on-device HTTPS and Gemini.
+
+In Frond, the Windows Mobile build opened and reflowed local HTML on both systems. Windows Mobile 6.5 Professional kept a typed address during rotation and restored the bottom, two-row toolbar after a restart. The bottom toolbar stayed above the on-screen keyboard. The 6.5 build also passed CAB installation and upgrade, HTTP browsing and HTTPS certificate checks in Frond. Physical devices were not tested for this release.
 
 ## Palm OS
 
@@ -50,6 +53,18 @@ Use **Prefs > Settings** for page styles, external stylesheets, images, cookies 
 For updates, use the included `pElinks.cab` to keep your HTTPS seed and bookmarks. To run from CompactFlash, copy the files from the `portable` folder. [CAB installation](ce/CAB-INSTALL.md) · [CompactFlash and infrared PPP](ce/INSTALL.md)
 
 Tap the globe or hostname, or press Ctrl+L, to enter an address. The icon bar has Back, Forward, Reload, Find, Bookmarks and Stop. Use the folder menu to open a local HTML file or save the current page. The connection icon dials a saved Remote Networking profile. Use **Browse > View** for images, page styles and external stylesheets. Ctrl+O opens a local file and Ctrl+S saves the current page. The CE build supports HTTP, HTTPS, Gopher and Gemini.
+
+### Windows Mobile
+
+Use the ARM ZIP with the [CAB instructions](ce/CAB-INSTALL.md), or copy the [portable files](ce/MOBILE-INSTALL.md) to the device. Connect to your network in Windows Mobile, tap the address and type with the on-screen keyboard. Use the scrollbar to move through a page. The page and toolbar fit the screen when you switch between portrait and landscape.
+
+Use **Back** and **Forward** to move between pages. In the one-row layout, the button beside the address changes between **Go**, **Reload** and **Stop**. Open **Browse** for files, connections, history, bookmarks, Find, tabs and settings. **Browse > View** controls images, page styles and external stylesheets.
+
+The toolbar starts as one row at the top. In **Browse > Settings > Toolbar**, choose **Top** or **Bottom** and **One Row** or **Two Rows**. The second row adds Find, Bookmarks, Stop, File, Connect and Close shortcuts. pElinks saves both choices.
+
+| Portrait with one toolbar row at the top | Landscape with two toolbar rows at the bottom |
+| --- | --- |
+| <img src="doc/screenshots/windows-mobile-portrait.png" alt="The HP 360LX Wikipedia section in portrait on Windows Mobile, with one toolbar row at the top" width="240"> | <img src="doc/screenshots/windows-mobile-landscape.png" alt="The same page reflowed in landscape on Windows Mobile, with two toolbar rows at the bottom" width="320"> |
 
 ## Screenshots
 
@@ -82,6 +97,6 @@ The screenshots show pElinks in [Frond](https://github.com/roge-rm/frond) with a
 ## Build from source
 
 - [Palm OS build guide](palm/README.md) for the 68k and ARM PRCs.
-- [Windows CE build guide](ce/README.md) for SH-3 tools under Wine.
+- [Windows CE and Windows Mobile build guide](ce/README.md) for SH-3 and ARM tools under Wine.
 
 The Windows CE port uses the [ELinks renderer](upstream/) under the [GNU GPL v2](upstream/COPYING). The Palm port includes pMail code under the [GNU GPL v3](palm/pollen/COPYING). The [CE build tools](ce/build-tools/COPYING) and [Mbed TLS](third_party/mbedtls/LICENSE) have their own licence notices.

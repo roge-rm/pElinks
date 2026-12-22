@@ -43,4 +43,12 @@ void ce_page_form_reset(struct ce_page *page, const struct el_form_control *cont
 int ce_page_form_submit(const struct ce_page *page, const struct el_form_control *control,
 			struct ce_form_submission *submission);
 
+#ifdef PELINKS_WINDOWS_MOBILE
+int ce_page_render_width(const struct ce_page *page);
+void ce_page_take_local_source(struct ce_page *page, char *source, unsigned int length);
+char *ce_page_local_source(const struct ce_page *page, unsigned int *length);
+void ce_page_move_local_source(struct ce_page *page, struct ce_page *previous);
+int ce_page_copy_form_state(struct ce_page *page, const struct ce_page *previous, int *edit_link);
+#endif
+
 #endif

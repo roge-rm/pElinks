@@ -1,15 +1,38 @@
-CE_PREFIX ?= $(HOME)/.wine-evc3
 WINE = WINEPREFIX="$(CE_PREFIX)" WINEDEBUG=-all wine
-CE_BIN = C:\evc3\cd1\WCE\WCE200\BIN
-CE_INC = C:\evc3\cd2\HPC30SDK\INCLUDE
-OUT = build/ce
 ELINKS_SRC = upstream/src
 win = $(subst /,\,$(1))
 
-CE_DEFS = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200 /DUNICODE /D_UNICODE
-CE_COMPILE = $(WINE) "$(CE_BIN)\SHCL.EXE" /nologo /c /W3 /O2 /Gy $(CE_DEFS)
+ifeq ($(CE_TARGET),mobile)
+CE_PREFIX ?= $(HOME)/.wine-evc3-mobile
+CE_BIN = C:\evc3\WCE\WCE300\BIN
+CE_SDK = C:\evc3\POCKTSDK\PROGRAM FILES
+CE_INC = $(CE_SDK)\INCLUDE
+CE_LIB = $(CE_SDK)\LIB\ARM
+OUT = build/mobile
+CE_MACHINE = ARM
+CE_SUBSYSTEM = 4.20
+CE_COMPILER = CLARM.EXE
+CE_DEFS = /DARM /D_ARM_ /DUNDER_CE=300 /D_WIN32_WCE=300 /DWIN32_PLATFORM_PSPC=300 \
+	/DPELINKS_WINDOWS_MOBILE /QRarch4
+CE_CPP_TARGET = -DPELINKS_WINDOWS_MOBILE
+CE_LINK_LIBS = "$(CE_LIB)\COREDLL.LIB" "$(CE_LIB)\WINSOCK.LIB" "$(CE_LIB)\AYGSHELL.LIB" \
+	"$(CE_LIB)\CORELIBC.LIB"
+else
+CE_PREFIX ?= $(HOME)/.wine-evc3
+CE_BIN = C:\evc3\cd1\WCE\WCE200\BIN
+CE_INC = C:\evc3\cd2\HPC30SDK\INCLUDE
+OUT = build/ce
+CE_MACHINE = SH3
+CE_SUBSYSTEM = 2.00
+CE_COMPILER = SHCL.EXE
+CE_DEFS = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200
+CE_ARCH_OBJECTS = $(OUT)/arith.obj
+CE_IMPORTS = $(OUT)/coredll.lib $(OUT)/winsock.lib
+endif
+
+CE_COMPILE = $(WINE) "$(CE_BIN)\$(CE_COMPILER)" /nologo /c /W3 /O2 /Gy /DUNICODE /D_UNICODE $(CE_DEFS)
 CE_CPP = cpp -undef -nostdinc -w -U__has_builtin -U__has_attribute \
-	-Ice/compat -Ice/build-tools/libc -Ice -I$(ELINKS_SRC) -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP
+	-Ice/compat -Ice/build-tools/libc -Ice -I$(ELINKS_SRC) -DHAVE_CONFIG_H -DCE_PREPROCESS -DPM_CE_CPP $(CE_CPP_TARGET)
 
 ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/parser.c \
 	document/css/apply.c document/css/css.c document/css/parser.c document/css/property.c \
@@ -25,9 +48,9 @@ ELINKS_SOURCES = $(addprefix $(ELINKS_SRC)/,bfu/listmenu.c bfu/menu.c cookies/pa
 	util/memlist.c util/scanner.c util/snprintf.c util/string.c util/time.c)
 ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
-NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj arith.obj support.obj net.obj net_ras.obj \
+NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj support.obj net.obj net_ras.obj \
 	library.obj image_bitmap.obj browser_dialog.obj browser_find.obj browser_history.obj browser_memory.obj \
-	browser_save.obj browser_state.obj browser_toolbar.obj browser_xbel.obj)
+	browser_save.obj browser_state.obj browser_toolbar.obj browser_xbel.obj) $(CE_ARCH_OBJECTS)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
 	ce/alternate.c ce/browser_cookie.c ce/browser_form.c ce/browser_styles.c ce/image_decode.c)
 CONVERTER = ce/build-tools/c99to89.py
@@ -66,9 +89,9 @@ $(OUT)/pElinks-icon.res: ce/icons/pElinks-16.png ce/icons/pElinks-32.png ce/icon
 	python3 ce/icon_resource.py $< ce/icons/pElinks-32.png $@
 
 $(OUT)/pElinks-icon.obj: $(OUT)/pElinks-icon.res
-	$(WINE) "$(CE_BIN)\CVTRES.EXE" /nologo /machine:SH3 /windowsce /out:"$(call win,$@)" "$(call win,$<)"
+	$(WINE) "$(CE_BIN)\CVTRES.EXE" /nologo /machine:$(CE_MACHINE) /windowsce /out:"$(call win,$@)" "$(call win,$<)"
 
-$(OUT)/pElinks.exe: $(NATIVE_OBJECTS) $(CORE_OBJECTS) $(TLS_OBJECTS) $(OUT)/pElinks-icon.obj $(OUT)/coredll.lib $(OUT)/winsock.lib
-	$(WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,2.00 /machine:SH3 \
+$(OUT)/pElinks.exe: $(NATIVE_OBJECTS) $(CORE_OBJECTS) $(TLS_OBJECTS) $(OUT)/pElinks-icon.obj $(CE_IMPORTS)
+	$(WINE) "$(CE_BIN)\LINK.EXE" /nologo /subsystem:windowsce,$(CE_SUBSYSTEM) /machine:$(CE_MACHINE) \
 		/entry:WinMain /nodefaultlib /opt:ref /stack:0x20000 /out:"$(call win,$@)" \
-		$(foreach file,$^,"$(call win,$(file))")
+		$(foreach file,$^,"$(call win,$(file))") $(CE_LINK_LIBS)

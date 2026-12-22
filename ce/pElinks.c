@@ -31,6 +31,7 @@
 #include "http.h"
 #include "image_bitmap.h"
 #include "image_decode.h"
+#include "net.h"
 #include "net_ras.h"
 #include "tls.h"
 #include "tls_platform.h"
@@ -40,7 +41,12 @@
 #define URL_CAPACITY CE_LIBRARY_URL_SIZE
 #define APP_NAME L"pElinks"
 #define PAGE_LIMIT (128UL * 1024)
-#define NAV_HEIGHT 24
+#ifdef PELINKS_WINDOWS_MOBILE
+#define TOOLBAR_HEIGHT 28
+#else
+#define TOOLBAR_HEIGHT 24
+#endif
+#define NAV_HEIGHT TOOLBAR_HEIGHT
 #define ADDRESS_CAPACITY (URL_CAPACITY - 1)
 #define ACTIVITY_TIMER 1
 #define WAKE_GAP 35000UL
@@ -78,12 +84,29 @@
 #define COMMAND_CLEAR_GEMINI 131
 #define COMMAND_STOP 132
 #define COMMAND_OPEN_LOCAL 133
+#ifdef PELINKS_WINDOWS_MOBILE
+#define COMMAND_TOOLBAR_TOP 134
+#define COMMAND_TOOLBAR_BOTTOM 135
+#define COMMAND_TOOLBAR_ONE_ROW 136
+#define COMMAND_TOOLBAR_TWO_ROWS 137
+#define TOOLBAR_BOTTOM 1
+#define TOOLBAR_TWO_ROWS 2
+#endif
 #define COMMAND_PROFILE 200
 #define TAB_LIMIT 3
+#ifdef PELINKS_WINDOWS_MOBILE
+#define TOOLBAR_BUTTON_WIDTH 30
+#else
 #define TOOLBAR_BUTTON_WIDTH 24
 #define COMPACT_ADDRESS_WIDTH 130
+#endif
+#ifdef PELINKS_WINDOWS_MOBILE
+#define MOBILE_REFLOW (WM_APP + 3)
+#define MOBILE_RESTORE_EDITOR (WM_APP + 4)
+#else
 #define FINISH_FORM_EDIT (WM_APP + 1)
 #define FINISH_ADDRESS_EDIT (WM_APP + 2)
+#endif
 #define FORM_TEXT_LIMIT 341
 
 enum navigation {
@@ -124,6 +147,9 @@ static int header_title_length = sizeof(APP_NAME) / sizeof(WCHAR) - 1;
 static HWND address_entry;
 static HWND address_button;
 static int address_editing;
+#ifdef PELINKS_WINDOWS_MOBILE
+static unsigned int toolbar_settings;
+#endif
 static struct toolbar_button {
 	unsigned int command;
 	enum ce_toolbar_icon icon;
@@ -131,7 +157,9 @@ static struct toolbar_button {
 	HWND window;
 	int enabled;
 } toolbar_buttons[] = {
+#ifndef PELINKS_WINDOWS_MOBILE
 	{ COMMAND_ADDRESS, CE_TOOLBAR_ADDRESS, L"Address" },
+#endif
 	{ COMMAND_BACK, CE_TOOLBAR_BACK, L"Back" },
 	{ COMMAND_FORWARD, CE_TOOLBAR_FORWARD, L"Forward" },
 	{ COMMAND_GO, CE_TOOLBAR_RELOAD, L"Reload" },
@@ -347,17 +375,26 @@ static struct toolbar_button *toolbar_button(unsigned int command)
 
 static int header_buttons_start(int width)
 {
+#ifdef PELINKS_WINDOWS_MOBILE
+	return width - TOOLBAR_BUTTON_WIDTH * (toolbar_settings & TOOLBAR_TWO_ROWS ? 1 : 2) - 1;
+#else
 	return width - int_min(TOOLBAR_BUTTON_WIDTH * sizeof_array(toolbar_buttons),
 			       width * 2 / 3) - 1;
+#endif
 }
 
 static void update_toolbar(void);
 
 static int header_title_width(int width)
 {
+#ifdef PELINKS_WINDOWS_MOBILE
+	(void)width;
+	return 0;
+#else
 	int available = header_buttons_start(width);
 
 	return available - int_min(COMPACT_ADDRESS_WIDTH, available / 2) - 4;
+#endif
 }
 
 static void display_title(HWND window, const WCHAR *title)
@@ -373,7 +410,7 @@ static void display_title(HWND window, const WCHAR *title)
 		return;
 	GetClientRect(window, &area);
 	area.right = header_title_width(area.right);
-	area.bottom = NAV_HEIGHT;
+	area.bottom = TOOLBAR_HEIGHT;
 	InvalidateRect(window, &area, FALSE);
 }
 
@@ -412,17 +449,70 @@ static int scroll_limit(void)
 	return page ? int_max(0, ce_page_height(page) - rows) : 0;
 }
 
+#ifdef PELINKS_WINDOWS_MOBILE
+static int toolbar_height(void)
+{
+	return TOOLBAR_HEIGHT * (toolbar_settings & TOOLBAR_TWO_ROWS ? 2 : 1);
+}
+
+static int address_row_y(int height)
+{
+	return toolbar_settings & TOOLBAR_BOTTOM ? int_max(0, height - TOOLBAR_HEIGHT) : 0;
+}
+
+static void mobile_popup(HWND window, HMENU menu, unsigned int command)
+{
+	POINT point;
+	UINT flags = TPM_RIGHTALIGN;
+
+	point.x = TOOLBAR_BUTTON_WIDTH - 1;
+	if (toolbar_settings & TOOLBAR_BOTTOM) {
+		point.y = 0;
+		flags |= TPM_BOTTOMALIGN;
+	} else {
+		point.y = TOOLBAR_HEIGHT - 1;
+		flags |= TPM_TOPALIGN;
+	}
+	ClientToScreen(toolbar_button(command)->window, &point);
+	TrackPopupMenuEx(menu, flags, point.x, point.y, window, NULL);
+}
+#endif
+
 static void page_rectangle(HWND window, RECT *rectangle)
 {
 	GetClientRect(window, rectangle);
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (toolbar_settings & TOOLBAR_BOTTOM)
+		rectangle->bottom = int_max(0, rectangle->bottom - toolbar_height());
+	else
+		rectangle->top = int_min(rectangle->bottom, toolbar_height());
+#else
 	rectangle->top = int_min(rectangle->bottom, NAV_HEIGHT);
+#endif
 }
+
+#ifdef PELINKS_WINDOWS_MOBILE
+static void sync_page_scroll(HWND window)
+{
+	SCROLLINFO bar = { 0 };
+
+	bar.cbSize = sizeof(bar);
+	bar.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
+	bar.nMax = page ? int_max(0, ce_page_height(page) - 1) : 0;
+	bar.nPage = rows;
+	bar.nPos = current.top;
+	SetScrollInfo(window, SB_VERT, &bar, TRUE);
+}
+#endif
 
 static void refresh_page(HWND window)
 {
 	RECT rectangle;
 
 	current.top = int_max(0, int_min(current.top, scroll_limit()));
+#ifdef PELINKS_WINDOWS_MOBILE
+	sync_page_scroll(window);
+#endif
 	page_rectangle(window, &rectangle);
 	InvalidateRect(window, &rectangle, FALSE);
 }
@@ -434,8 +524,8 @@ static void invalidate_cells(HWND window, int x, int y, int width, int height)
 	page_rectangle(window, &page_area);
 	rectangle.left = int_max(0, x) * cell_width;
 	rectangle.right = int_min(page_area.right, (x + width) * cell_width);
-	rectangle.top = NAV_HEIGHT + int_max(0, y - current.top) * cell_height;
-	rectangle.bottom = int_min(page_area.bottom, NAV_HEIGHT +
+	rectangle.top = page_area.top + int_max(0, y - current.top) * cell_height;
+	rectangle.bottom = int_min(page_area.bottom, page_area.top +
 				   int_min(rows, y + height - current.top) * cell_height);
 	if (rectangle.left < rectangle.right && rectangle.top < rectangle.bottom)
 		InvalidateRect(window, &rectangle, FALSE);
@@ -489,6 +579,9 @@ static int finish_form_edit(HWND window, int save)
 	if (GetFocus() == entry)
 		SetFocus(window);
 	DestroyWindow(entry);
+#ifdef PELINKS_WINDOWS_MOBILE
+	ce_mobile_keyboard(0);
+#endif
 	invalidate_link(window, form_entry_link);
 	return 1;
 }
@@ -502,8 +595,11 @@ static void scroll_page(HWND window, int old_top)
 	delta = old_top - current.top;
 	if (!delta)
 		return;
+#ifdef PELINKS_WINDOWS_MOBILE
+	sync_page_scroll(window);
+#endif
 	page_rectangle(window, &rectangle);
-	rectangle.bottom = int_min(rectangle.bottom, NAV_HEIGHT + rows * cell_height);
+	rectangle.bottom = int_min(rectangle.bottom, rectangle.top + rows * cell_height);
 
 	/* Leave pending paint in place and draw the new view from scratch. */
 	if (delta <= -rows || delta >= rows || GetUpdateRect(window, NULL, FALSE) ||
@@ -535,28 +631,50 @@ static void show_address(const char *url)
 	SetWindowText(address_button, label);
 }
 
-static void layout_address(int width)
+static void layout_address(int width, int height)
 {
 	int right = header_buttons_start(width) - 2;
+#ifdef PELINKS_WINDOWS_MOBILE
+	int entry_start = toolbar_settings & TOOLBAR_TWO_ROWS ? 1 : TOOLBAR_BUTTON_WIDTH * 2 + 1;
+	int start = entry_start;
+	int top = address_row_y(height) + 1;
+#else
+	int entry_start = 1;
 	int start = header_title_width(width) + 2;
+	int top = 1;
 
-	MoveWindow(address_button, start, 1, int_max(1, right - start), NAV_HEIGHT - 2, TRUE);
-	MoveWindow(address_entry, 1, 1, int_max(1, right - 1), NAV_HEIGHT - 2, TRUE);
+	(void)height;
+#endif
+
+	MoveWindow(address_button, start, top, int_max(1, right - start), TOOLBAR_HEIGHT - 2, TRUE);
+	MoveWindow(address_entry, entry_start, top, int_max(1, right - entry_start),
+		   TOOLBAR_HEIGHT - 2, TRUE);
 }
 
 static void switch_address(HWND window, int editing)
 {
 	RECT area;
+#ifndef PELINKS_WINDOWS_MOBILE
 	HWND go = toolbar_button(COMMAND_GO)->window;
+#endif
 
 	address_editing = editing;
+#ifdef PELINKS_WINDOWS_MOBILE
+	update_toolbar();
+#else
 	SetWindowText(go, editing ? L"Go" : L"Reload");
 	InvalidateRect(go, NULL, FALSE);
+#endif
 	ShowWindow(editing ? address_button : address_entry, SW_HIDE);
 	ShowWindow(editing ? address_entry : address_button, SW_SHOWNA);
 	GetClientRect(window, &area);
 	area.right = header_buttons_start(area.right);
-	area.bottom = NAV_HEIGHT;
+#ifdef PELINKS_WINDOWS_MOBILE
+	area.top = address_row_y(area.bottom);
+	area.bottom = area.top + TOOLBAR_HEIGHT;
+#else
+	area.bottom = TOOLBAR_HEIGHT;
+#endif
 	InvalidateRect(window, &area, FALSE);
 }
 
@@ -572,6 +690,9 @@ static void edit_address(HWND window)
 	}
 	SetFocus(address_entry);
 	SendMessage(address_entry, EM_SETSEL, 0, -1);
+#ifdef PELINKS_WINDOWS_MOBILE
+	ce_mobile_keyboard(1);
+#endif
 }
 
 static void finish_address(HWND window)
@@ -580,6 +701,9 @@ static void finish_address(HWND window)
 		if (GetFocus() == address_entry)
 			SetFocus(window);
 		switch_address(window, 0);
+#ifdef PELINKS_WINDOWS_MOBILE
+		ce_mobile_keyboard(0);
+#endif
 	}
 }
 
@@ -629,6 +753,19 @@ static void enable_toolbar_button(unsigned int command, int enabled)
 
 static void update_toolbar(void)
 {
+#ifdef PELINKS_WINDOWS_MOBILE
+	struct toolbar_button *go = toolbar_button(COMMAND_GO);
+	enum ce_toolbar_icon icon = address_editing ? CE_TOOLBAR_GO :
+		(!(toolbar_settings & TOOLBAR_TWO_ROWS) && loading_content()) ?
+			CE_TOOLBAR_STOP : CE_TOOLBAR_RELOAD;
+
+	if (go->window && go->icon != icon) {
+		go->icon = icon;
+		SetWindowText(go->window, icon == CE_TOOLBAR_GO ? L"Go" :
+			      icon == CE_TOOLBAR_STOP ? L"Stop" : L"Reload");
+		InvalidateRect(go->window, NULL, FALSE);
+	}
+#endif
 	enable_toolbar_button(COMMAND_BACK, history.selected > 0);
 	enable_toolbar_button(COMMAND_FORWARD, history.selected + 1 < history.count);
 	enable_toolbar_button(COMMAND_FIND, page != NULL);
@@ -702,6 +839,10 @@ static void note_heap(void)
 	OutputDebugString(message);
 }
 
+#ifdef PELINKS_WINDOWS_MOBILE
+static void position_form_entry(HWND window);
+#endif
+
 static int display_page(HWND window, const char *url, char *header, char *source,
 			unsigned int length, int navigation)
 {
@@ -709,8 +850,15 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	struct ce_stylesheets *next_stylesheets = NULL;
 	char stable_url[URL_CAPACITY];
 	enum ce_render_failure failure;
+#ifdef PELINKS_WINDOWS_MOBILE
+	int edit_link = -1;
 
+	if (navigation == NAV_RELAYOUT && form_entry)
+		edit_link = form_entry_link;
+	if (edit_link < 0 && !finish_form_edit(window, 1))
+#else
 	if (!finish_form_edit(window, 1))
+#endif
 		return 0;
 	if (strlen(url) >= sizeof(stable_url)) {
 		show_message(window, L"The address is too long.");
@@ -728,6 +876,13 @@ static int display_page(HWND window, const char *url, char *header, char *source
 			ce_stylesheets_create(stable_url);
 	replacement = ce_render_page(stable_url, header, source, length, columns, rows, show_images,
 				     settings.css, next_stylesheets);
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (replacement && page && navigation == NAV_RELAYOUT &&
+	    !ce_page_copy_form_state(replacement, page, &edit_link)) {
+		ce_close_page(replacement);
+		replacement = NULL;
+	}
+#endif
 	failure = ce_heap_end_render();
 	if (!replacement || failure != CE_RENDER_OK) {
 		const WCHAR *message;
@@ -756,8 +911,19 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	stylesheets_changed = 0;
 	page_style_revision = style_revision;
 	clear_images();
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (page && navigation == NAV_RELAYOUT)
+		ce_page_move_local_source(replacement, page);
+#endif
 	ce_close_page(page);
 	page = replacement;
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (form_entry && edit_link >= 0) {
+		form_entry_link = edit_link;
+		current.active = edit_link;
+		position_form_entry(window);
+	}
+#endif
 	page_images_enabled = show_images;
 	strcpy(current.url, stable_url);
 	{
@@ -810,7 +976,12 @@ static int open_local(HWND window, const char *url, int navigation)
 		return 0;
 	}
 	success = display_page(window, url, NULL, source, length, navigation);
-	free(source);
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (success)
+		ce_page_take_local_source(page, source, length);
+	else
+#endif
+		free(source);
 	if (success)
 		clear_displayed_response();
 	return success;
@@ -874,9 +1045,14 @@ static void release_idle_memory(HWND window)
 		next_image = ce_page_image_count(page);
 		refresh_page(window);
 	}
+#ifdef PELINKS_WINDOWS_MOBILE
+	/* Rotation reflows the current response and any loaded stylesheets. */
+	ce_stylesheets_stop(stylesheets);
+#else
 	clear_displayed_response();
 	ce_stylesheets_close(stylesheets);
 	stylesheets = NULL;
+#endif
 	stylesheets_changed = 0;
 	for (tab = 0; tab < tab_count; ++tab) {
 		struct browser_tab *parked = &tabs[tab];
@@ -888,12 +1064,16 @@ static void release_idle_memory(HWND window)
 			parked->bitmaps[image] = NULL;
 		}
 		parked->next_image = ce_page_image_count(parked->page);
+#ifdef PELINKS_WINDOWS_MOBILE
+		ce_stylesheets_stop(parked->stylesheets);
+#else
 		ce_http_close(parked->response);
 		parked->response = NULL;
 		ce_alternate_close(parked->alternate);
 		parked->alternate = NULL;
 		ce_stylesheets_close(parked->stylesheets);
 		parked->stylesheets = NULL;
+#endif
 		parked->stylesheets_changed = 0;
 	}
 	free(network_profiles);
@@ -923,8 +1103,12 @@ static void end_page_action(HWND window)
 	}
 	if (deferred_relayout) {
 		deferred_relayout = 0;
+#ifdef PELINKS_WINDOWS_MOBILE
+		PostMessage(window, MOBILE_REFLOW, 0, 0);
+#else
 		if (page && !ce_page_has_form_edits(page))
 			open_url(window, current.url, NAV_RELAYOUT);
+#endif
 	}
 	if (deferred_memory_release) {
 		deferred_memory_release = 0;
@@ -1516,7 +1700,9 @@ static void network_menu(HWND window)
 	RASENTRYNAME *entries = NULL;
 	DWORD count = 0;
 	DWORD index;
+#ifndef PELINKS_WINDOWS_MOBILE
 	POINT point;
+#endif
 	DWORD error;
 
 	ce_ras_check(&dial_link, &error);
@@ -1543,10 +1729,14 @@ static void network_menu(HWND window)
 	free(network_profiles);
 	network_profiles = entries;
 	network_profile_count = count;
+#ifdef PELINKS_WINDOWS_MOBILE
+	mobile_popup(window, menu, toolbar_settings & TOOLBAR_TWO_ROWS ? COMMAND_CONNECT : COMMAND_BROWSE);
+#else
 	point.x = 0;
-	point.y = NAV_HEIGHT - 1;
+	point.y = TOOLBAR_HEIGHT - 1;
 	ClientToScreen(toolbar_button(COMMAND_CONNECT)->window, &point);
 	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
+#endif
 	DestroyMenu(menu);
 	SetFocus(window);
 }
@@ -1560,6 +1750,9 @@ struct dial_dialog {
 	time_t started_at;
 	int finished;
 	int connected;
+#ifdef PELINKS_WINDOWS_MOBILE
+	int width, height;
+#endif
 };
 
 static const WCHAR *dial_progress(RASCONNSTATE state)
@@ -1615,6 +1808,12 @@ static BOOL CALLBACK dial_dialog_proc(HWND dialog, UINT message, WPARAM wp, LPAR
 		data = (struct dial_dialog *)lp;
 		SetWindowLong(dialog, DWL_USER, (LONG)data);
 		SetWindowText(dialog, L"Remote Networking");
+#ifdef PELINKS_WINDOWS_MOBILE
+		GetWindowRect(dialog, &area);
+		data->width = area.right - area.left;
+		data->height = area.bottom - area.top;
+		ce_mobile_fit_dialog(dialog, data->width, data->height);
+#endif
 		GetClientRect(dialog, &area);
 		data->progress = dial_progress(RASCS_OpenPort);
 		data->status = CreateWindow(L"STATIC", data->progress,
@@ -1637,6 +1836,19 @@ static BOOL CALLBACK dial_dialog_proc(HWND dialog, UINT message, WPARAM wp, LPAR
 			dial_failed(dialog, data, error);
 		return TRUE;
 	}
+#ifdef PELINKS_WINDOWS_MOBILE
+	case WM_DISPLAYCHANGE:
+	case WM_SETTINGCHANGE:
+		if (data && data->status && data->button) {
+			RECT area;
+
+			ce_mobile_fit_dialog(dialog, data->width, data->height);
+			GetClientRect(dialog, &area);
+			MoveWindow(data->status, 8, 8, area.right - 16, area.bottom - 42, TRUE);
+			MoveWindow(data->button, area.right - 65, area.bottom - 31, 57, 23, TRUE);
+		}
+		return FALSE;
+#endif
 	case WM_TIMER: {
 		DWORD error;
 		enum ce_ras_state state;
@@ -1850,9 +2062,9 @@ static int edit_text_field(HWND window, const struct el_form_control *control,
 	}
 	page_rectangle(window, &area);
 	left = int_max(0, bounds.x * cell_width);
-	top = int_max(area.top, NAV_HEIGHT + (bounds.y - current.top) * cell_height);
+	top = int_max(area.top, area.top + (bounds.y - current.top) * cell_height);
 	right = int_min(area.right, (bounds.x + bounds.width) * cell_width);
-	bottom = int_min(area.bottom, NAV_HEIGHT + (bounds.y + bounds.height - current.top) *
+	bottom = int_min(area.bottom, area.top + (bounds.y + bounds.height - current.top) *
 			 cell_height);
 	if (left >= right || top >= bottom)
 		return 0;
@@ -1914,11 +2126,25 @@ static int edit_text_field(HWND window, const struct el_form_control *control,
 	SendMessage(form_entry, EM_LIMITTEXT, limit, 0);
 	SendMessage(form_entry, EM_SETMODIFY, FALSE, 0);
 	SetFocus(form_entry);
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (pointer) {
+		int index = LOWORD(SendMessage(form_entry, EM_CHARFROMPOS, 0,
+					      MAKELPARAM(pointer->x - left, pointer->y - top)));
+
+		if (index > 0 && index <= end)
+			end = index;
+		else if (index == 0 && pointer->x - left < cell_width)
+			end = 0;
+	}
+	SendMessage(form_entry, EM_SETSEL, end, end);
+	ce_mobile_keyboard(1);
+#else
 	if (pointer)
 		SendMessage(form_entry, WM_LBUTTONDOWN, MK_LBUTTON,
 			    MAKELPARAM(pointer->x - left, pointer->y - top));
 	else
 		SendMessage(form_entry, EM_SETSEL, end, end);
+#endif
 	return 1;
 }
 
@@ -2215,6 +2441,11 @@ static void switch_tab(HWND window, int destination, int closing)
 	show_address(current.url);
 	set_title(window);
 	refresh_page(window);
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (page && columns != ce_page_render_width(page))
+		PostMessage(window, MOBILE_REFLOW, 0, 0);
+	else
+#endif
 	if (page && !ce_page_has_form_edits(page) &&
 	    (page_style_revision != style_revision || page_images_enabled != show_images) &&
 	    (displayed_response() || !c_strncasecmp(current.url, "file:", 5)))
@@ -2252,20 +2483,35 @@ static void choose_tab(HWND window)
 	end_page_action(window);
 }
 
+static HMENU make_file_menu(void)
+{
+	HMENU file = CreatePopupMenu();
+
+	if (file) {
+		AppendMenu(file, MF_STRING, COMMAND_OPEN_LOCAL, L"Open File...");
+		AppendMenu(file, displayed_response() ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
+	}
+	return file;
+}
+
 static void file_menu(HWND window)
 {
-	HMENU menu = CreatePopupMenu();
+	HMENU menu = make_file_menu();
+#ifndef PELINKS_WINDOWS_MOBILE
 	POINT point;
+#endif
 
 	if (!menu)
 		return;
-	AppendMenu(menu, MF_STRING, COMMAND_OPEN_LOCAL, L"Open File...");
-	AppendMenu(menu, displayed_response() ? MF_STRING : MF_GRAYED, COMMAND_SAVE, L"Save Page...");
-	point.x = 0;
-	point.y = NAV_HEIGHT - 1;
-	ClientToScreen(toolbar_button(COMMAND_FILE)->window, &point);
 	SetFocus(window);
+#ifdef PELINKS_WINDOWS_MOBILE
+	mobile_popup(window, menu, COMMAND_FILE);
+#else
+	point.x = 0;
+	point.y = TOOLBAR_HEIGHT - 1;
+	ClientToScreen(toolbar_button(COMMAND_FILE)->window, &point);
 	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
+#endif
 	DestroyMenu(menu);
 }
 
@@ -2284,6 +2530,47 @@ static void add_view_menu(HMENU menu)
 		DestroyMenu(view);
 }
 
+#ifdef PELINKS_WINDOWS_MOBILE
+static void add_toolbar_menu(HMENU settings_menu)
+{
+	HMENU toolbar = CreatePopupMenu();
+	int bottom = (toolbar_settings & TOOLBAR_BOTTOM) != 0;
+	int two_rows = (toolbar_settings & TOOLBAR_TWO_ROWS) != 0;
+
+	if (!toolbar)
+		return;
+	AppendMenu(toolbar, bottom ? MF_UNCHECKED : MF_CHECKED, COMMAND_TOOLBAR_TOP, L"Top");
+	AppendMenu(toolbar, bottom ? MF_CHECKED : MF_UNCHECKED, COMMAND_TOOLBAR_BOTTOM, L"Bottom");
+	AppendMenu(toolbar, MF_SEPARATOR, 0, NULL);
+	AppendMenu(toolbar, two_rows ? MF_UNCHECKED : MF_CHECKED, COMMAND_TOOLBAR_ONE_ROW, L"One Row");
+	AppendMenu(toolbar, two_rows ? MF_CHECKED : MF_UNCHECKED, COMMAND_TOOLBAR_TWO_ROWS, L"Two Rows");
+	if (!AppendMenu(settings_menu, MF_POPUP, (UINT)toolbar, L"Toolbar"))
+		DestroyMenu(toolbar);
+}
+
+static int resize_mobile_window(HWND window);
+
+static void set_toolbar_option(HWND window, unsigned int bit, int enabled)
+{
+	unsigned int next = enabled ? toolbar_settings | bit : toolbar_settings & ~bit;
+	RECT area;
+
+	if (toolbar_settings == next)
+		return;
+	if (!ce_state_write(CE_STATE_TOOLBAR, &next, sizeof(next))) {
+		show_message(window, L"Could not save toolbar settings.");
+		return;
+	}
+	toolbar_settings = next;
+	update_toolbar();
+	if (!resize_mobile_window(window)) {
+		GetClientRect(window, &area);
+		SendMessage(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(area.right, area.bottom));
+	}
+	InvalidateRect(window, NULL, FALSE);
+}
+#endif
+
 static void add_settings_menu(HMENU menu)
 {
 	HMENU options = CreatePopupMenu();
@@ -2291,6 +2578,9 @@ static void add_settings_menu(HMENU menu)
 	if (!options)
 		return;
 	AppendMenu(options, MF_STRING, COMMAND_PROXY, L"Proxy...");
+#ifdef PELINKS_WINDOWS_MOBILE
+	add_toolbar_menu(options);
+#endif
 	AppendMenu(options, MF_SEPARATOR, 0, NULL);
 	AppendMenu(options, settings.save_history ? MF_CHECKED : MF_UNCHECKED,
 		   COMMAND_SAVE_HISTORY, L"Save Browsing History");
@@ -2308,13 +2598,23 @@ static void browse_menu(HWND window)
 {
 	HMENU menu = CreatePopupMenu();
 	HMENU bookmarks, tab_menu;
+#ifdef PELINKS_WINDOWS_MOBILE
+	HMENU file;
+#else
 	POINT point;
+#endif
 
 	if (!menu)
 		return;
+#ifdef PELINKS_WINDOWS_MOBILE
+	file = make_file_menu();
+	if (file && !AppendMenu(menu, MF_POPUP, (UINT)file, L"File"))
+		DestroyMenu(file);
+#else
 	AppendMenu(menu, history.selected > 0 ? MF_STRING : MF_GRAYED, COMMAND_BACK, L"Back");
 	AppendMenu(menu, history.selected + 1 < history.count ? MF_STRING : MF_GRAYED,
 		   COMMAND_FORWARD, L"Forward");
+#endif
 	AppendMenu(menu, recent_history.count ? MF_STRING : MF_GRAYED, COMMAND_HISTORY, L"History...");
 	AppendMenu(menu, MF_SEPARATOR, 0, NULL);
 	bookmarks = CreatePopupMenu();
@@ -2339,11 +2639,19 @@ static void browse_menu(HWND window)
 	}
 	add_view_menu(menu);
 	add_settings_menu(menu);
+#ifdef PELINKS_WINDOWS_MOBILE
+	AppendMenu(menu, MF_SEPARATOR, 0, NULL);
+	AppendMenu(menu, MF_STRING, COMMAND_CONNECT, L"Connect...");
+	AppendMenu(menu, MF_STRING, COMMAND_CLOSE, L"Close");
+	SetFocus(window);
+	mobile_popup(window, menu, COMMAND_BROWSE);
+#else
 	point.x = 0;
-	point.y = NAV_HEIGHT - 1;
+	point.y = TOOLBAR_HEIGHT - 1;
 	ClientToScreen(toolbar_button(COMMAND_CLOSE)->window, &point);
 	SetFocus(window);
 	TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
+#endif
 	DestroyMenu(menu);
 }
 
@@ -2372,7 +2680,7 @@ static WCHAR cell_glyph(const struct screen_char *cell)
 	return cell->data <= 0xffff ? (WCHAR)cell->data : 0xfffd;
 }
 
-static void paint_images(HDC dc, const RECT *dirty)
+static void paint_images(HDC dc, const RECT *dirty, const RECT *page_area)
 {
 	HDC memory = NULL;
 	int index;
@@ -2388,11 +2696,11 @@ static void paint_images(HDC dc, const RECT *dirty)
 			continue;
 		image = ce_page_image(page, index);
 		x = image->column * cell_width;
-		y = NAV_HEIGHT + (image->row - current.top) * cell_height;
+		y = page_area->top + (image->row - current.top) * cell_height;
 		left = int_max(dirty->left, x);
-		top = int_max(int_max(dirty->top, NAV_HEIGHT), y);
+		top = int_max(int_max(dirty->top, page_area->top), y);
 		right = int_min(dirty->right, x + image->columns * cell_width);
-		bottom = int_min(int_min(dirty->bottom, NAV_HEIGHT + rows * cell_height),
+		bottom = int_min(int_min(dirty->bottom, int_min(page_area->bottom, page_area->top + rows * cell_height)),
 				 y + image->rows * cell_height);
 		if (left >= right || top >= bottom)
 			continue;
@@ -2419,16 +2727,21 @@ static void paint_page(HWND window)
 	HBRUSH background = GetSysColorBrush(COLOR_WINDOW);
 	RECT dirty = paint.rcPaint;
 	RECT blank = dirty;
-	int first_row = int_max(0, dirty.top - NAV_HEIGHT) / cell_height;
-	int row_end = int_min(rows, (int_max(0, dirty.bottom - NAV_HEIGHT) +
-					cell_height - 1) / cell_height);
-	int row;
+	RECT area;
+	int first_row, row_end, row;
 
-	blank.bottom = int_min(dirty.bottom, NAV_HEIGHT);
+	page_rectangle(window, &area);
+	first_row = int_max(0, dirty.top - area.top) / cell_height;
+	row_end = int_min(rows, (int_max(0, int_min(dirty.bottom, area.bottom) - area.top) +
+				 cell_height - 1) / cell_height);
+	blank.bottom = int_min(dirty.bottom, area.top);
 	if (blank.top < blank.bottom) {
+#ifndef PELINKS_WINDOWS_MOBILE
 		RECT title_area;
+#endif
 
 		FillRect(dc, &blank, background);
+#ifndef PELINKS_WINDOWS_MOBILE
 		if (!address_editing) {
 			GetClientRect(window, &title_area);
 			title_area.left = 3;
@@ -2439,6 +2752,7 @@ static void paint_page(HWND window)
 			ExtTextOut(dc, title_area.left, int_max(1, (NAV_HEIGHT - cell_height) / 2),
 				   ETO_CLIPPED, &title_area, header_title, header_title_length, NULL);
 		}
+#endif
 	}
 
 	for (row = first_row; row < row_end; ++row) {
@@ -2452,8 +2766,8 @@ static void paint_page(HWND window)
 		RECT rectangle;
 
 		rectangle.left = first_column * cell_width;
-		rectangle.top = NAV_HEIGHT + row * cell_height;
-		rectangle.bottom = rectangle.top + cell_height;
+		rectangle.top = area.top + row * cell_height;
+		rectangle.bottom = int_min(area.bottom, rectangle.top + cell_height);
 		for (column = first_column; column < column_end; ++column) {
 			const struct screen_char *cell = &cells[column];
 			WCHAR glyph = cell_glyph(cell);
@@ -2479,12 +2793,12 @@ static void paint_page(HWND window)
 			FillRect(dc, &rectangle, background);
 	}
 
-	blank.top = int_max(dirty.top, NAV_HEIGHT + rows * cell_height);
+	blank.top = int_max(dirty.top, int_min(area.bottom, area.top + rows * cell_height));
 	blank.bottom = dirty.bottom;
 	if (blank.top < blank.bottom)
 		FillRect(dc, &blank, background);
 
-	paint_images(dc, &dirty);
+	paint_images(dc, &dirty, &area);
 	if (old_font)
 		SelectObject(dc, old_font);
 	EndPaint(window, &paint);
@@ -2514,21 +2828,83 @@ static int create_controls(HWND window)
 	return 1;
 }
 
-static void layout_header(int width)
+static void layout_header(int width, int height)
 {
 	int x = header_buttons_start(width);
+#ifdef PELINKS_WINDOWS_MOBILE
+	unsigned int slot = 0;
+	unsigned int count = sizeof_array(toolbar_buttons) - 1;
+	int two_rows = (toolbar_settings & TOOLBAR_TWO_ROWS) != 0;
+	int address_y = address_row_y(height);
+	int second_y = toolbar_settings & TOOLBAR_BOTTOM ? address_y - TOOLBAR_HEIGHT :
+		address_y + TOOLBAR_HEIGHT;
+#else
 	int span = width - x - 1;
+#endif
 	unsigned int index;
 
-	layout_address(width);
+	layout_address(width, height);
 	for (index = 0; index < sizeof_array(toolbar_buttons); ++index) {
+#ifdef PELINKS_WINDOWS_MOBILE
+		struct toolbar_button *button = &toolbar_buttons[index];
+		int start, end, top = address_y;
+
+		if (button->command == COMMAND_GO || (!two_rows && button->command == COMMAND_BROWSE)) {
+			start = x + (button->command == COMMAND_BROWSE ? TOOLBAR_BUTTON_WIDTH : 0);
+			end = start + TOOLBAR_BUTTON_WIDTH;
+		} else if (two_rows) {
+			start = 1 + slot * (width - 2) / count;
+			end = 1 + ++slot * (width - 2) / count;
+			top = second_y;
+		} else if (index < 2) {
+			start = 1 + index * TOOLBAR_BUTTON_WIDTH;
+			end = start + TOOLBAR_BUTTON_WIDTH;
+		} else {
+			ShowWindow(button->window, SW_HIDE);
+			continue;
+		}
+		MoveWindow(button->window, start, top + 1, int_max(1, end - start - 2),
+			   TOOLBAR_HEIGHT - 2, TRUE);
+		ShowWindow(button->window, SW_SHOWNA);
+#else
 		int start = x + index * span / sizeof_array(toolbar_buttons);
 		int end = x + (index + 1) * span / sizeof_array(toolbar_buttons);
 
 		MoveWindow(toolbar_buttons[index].window, start, 1, int_max(1, end - start - 1),
-			   NAV_HEIGHT - 2, TRUE);
+			   TOOLBAR_HEIGHT - 2, TRUE);
+#endif
 	}
 }
+
+#ifdef PELINKS_WINDOWS_MOBILE
+static void position_form_entry(HWND window)
+{
+	struct el_box bounds;
+	RECT area;
+	int left, top, right, bottom;
+
+	if (!ce_page_link_bounds(page, form_entry_link, &bounds))
+		return;
+	current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - rows));
+	current.top = int_max(0, int_min(current.top, scroll_limit()));
+	page_rectangle(window, &area);
+	left = int_max(area.left, int_min(area.right - cell_width, bounds.x * cell_width));
+	top = int_max(area.top, area.top + (bounds.y - current.top) * cell_height);
+	right = int_min(area.right, int_max(left + cell_width, (bounds.x + bounds.width) * cell_width));
+	bottom = int_min(area.bottom, area.top + (bounds.y + bounds.height - current.top) * cell_height);
+	MoveWindow(form_entry, left, top, int_max(1, right - left), int_max(1, bottom - top), TRUE);
+}
+
+static int resize_mobile_window(HWND window)
+{
+	RECT desired, current_rect;
+
+	ce_mobile_work_area(&desired, (toolbar_settings & TOOLBAR_BOTTOM) != 0);
+	return GetWindowRect(window, &current_rect) && !EqualRect(&desired, &current_rect) &&
+		MoveWindow(window, desired.left, desired.top, desired.right - desired.left,
+			   desired.bottom - desired.top, TRUE);
+}
+#endif
 
 static int header_control(HWND control)
 {
@@ -2563,10 +2939,28 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_SIZE: {
 		int width = LOWORD(lparam);
 		int new_width = int_max(10, width / cell_width);
+		int height = HIWORD(lparam);
+#ifdef PELINKS_WINDOWS_MOBILE
+		RECT area;
+#else
 		int saved = finish_form_edit(window, 1);
+#endif
 
-		layout_header(width);
-		rows = int_max(1, ((int)HIWORD(lparam) - NAV_HEIGHT) / cell_height);
+		layout_header(width, height);
+#ifdef PELINKS_WINDOWS_MOBILE
+		page_rectangle(window, &area);
+		rows = int_max(1, (area.bottom - area.top) / cell_height);
+		columns = new_width;
+		if (page && columns != ce_page_render_width(page)) {
+			if (page_modal_depth)
+				deferred_relayout = 1;
+			else
+				PostMessage(window, MOBILE_REFLOW, 0, 0);
+		}
+		if (form_entry)
+			position_form_entry(window);
+#else
+		rows = int_max(1, (height - NAV_HEIGHT) / cell_height);
 		if (new_width != columns) {
 			columns = new_width;
 			if (page && page_modal_depth)
@@ -2574,16 +2968,88 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			else if (page && saved && !ce_page_has_form_edits(page))
 				open_url(window, current.url, NAV_RELAYOUT);
 		}
+#endif
 		refresh_page(window);
 		return 0;
 	}
+#ifdef PELINKS_WINDOWS_MOBILE
+	case MOBILE_REFLOW:
+		if (page && columns != ce_page_render_width(page)) {
+			const struct ce_http_response *response = displayed_response();
+			unsigned int length;
+			char *source = ce_page_local_source(page, &length);
+
+			if (page_modal_depth)
+				deferred_relayout = 1;
+			else if (response)
+				display_page(window, current.url, response->header, response->body,
+					     response->length, NAV_RELAYOUT);
+			else if (source)
+				display_page(window, current.url, NULL, source, length, NAV_RELAYOUT);
+		}
+		return 0;
+	case WM_ACTIVATE:
+		if (LOWORD(wparam) != WA_INACTIVE)
+			PostMessage(window, MOBILE_RESTORE_EDITOR, 0, 0);
+		break;
+	case MOBILE_RESTORE_EDITOR:
+		if (GetActiveWindow() == window && !page_modal_depth) {
+			HWND editor = form_entry ? form_entry : address_editing ? address_entry : NULL;
+
+			if (toolbar_settings & TOOLBAR_BOTTOM)
+				resize_mobile_window(window);
+			if (editor) {
+				SetFocus(editor);
+				ce_mobile_keyboard(1);
+			}
+		}
+		return 0;
+	case WM_DISPLAYCHANGE:
+	case WM_SETTINGCHANGE:
+		resize_mobile_window(window);
+		return 0;
+	case WM_VSCROLL: {
+		int old_top = current.top;
+
+		if (page_modal_depth || !finish_form_edit(window, 1))
+			return 0;
+		finish_address(window);
+		switch (LOWORD(wparam)) {
+		case SB_LINEUP: --current.top; break;
+		case SB_LINEDOWN: ++current.top; break;
+		case SB_PAGEUP: current.top -= int_max(1, rows - 1); break;
+		case SB_PAGEDOWN: current.top += int_max(1, rows - 1); break;
+		case SB_TOP: current.top = 0; break;
+		case SB_BOTTOM: current.top = scroll_limit(); break;
+		case SB_THUMBPOSITION:
+		case SB_THUMBTRACK: {
+			SCROLLINFO bar = { 0 };
+
+			bar.cbSize = sizeof(bar);
+			bar.fMask = SIF_TRACKPOS;
+			if (GetScrollInfo(window, SB_VERT, &bar))
+				current.top = bar.nTrackPos;
+			else
+				current.top = HIWORD(wparam);
+			break;
+		}
+		default: return 0;
+		}
+		scroll_page(window, old_top);
+		return 0;
+	}
+#endif
 	case WM_DRAWITEM: {
 		const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
 		struct toolbar_button *button = item->CtlType == ODT_BUTTON ? toolbar_button(item->CtlID) : NULL;
 
 		if (button && item->hwndItem == button->window) {
+#ifdef PELINKS_WINDOWS_MOBILE
+			ce_toolbar_draw(item, button->icon);
+#else
 			ce_toolbar_draw(item, address_editing && item->CtlID == COMMAND_GO ?
 					CE_TOOLBAR_GO : button->icon);
+#endif
 			return TRUE;
 		}
 		break;
@@ -2595,6 +3061,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		if (command == COMMAND_CLOSE)
 			return SendMessage(window, WM_CLOSE, 0, 0);
+#ifdef PELINKS_WINDOWS_MOBILE
+		if (command == CONTROL_ADDRESS || command == CONTROL_FORM_EDIT ||
+		    (command == COMMAND_GO && HIWORD(wparam) != BN_CLICKED))
+			return 0;
+#else
 		if (command == CONTROL_ADDRESS) {
 			if (HIWORD(wparam) == EN_KILLFOCUS)
 				PostMessage(window, FINISH_ADDRESS_EDIT, 0, 0);
@@ -2610,6 +3081,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 				PostMessage(window, FINISH_FORM_EDIT, 0, lparam);
 			return 0;
 		}
+#endif
 		if (command < COMMAND_GO)
 			break;
 		if (!finish_form_edit(window, 1))
@@ -2624,6 +3096,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		case COMMAND_GO:
 			if (address_editing)
 				open_address(window);
+#ifdef PELINKS_WINDOWS_MOBILE
+			else if (toolbar_button(COMMAND_GO)->icon == CE_TOOLBAR_STOP) {
+				SetFocus(window);
+				stop_loading(window);
+			}
+#endif
 			else if (*current.url) {
 				SetFocus(window);
 				open_url(window, current.url, history.count ? history.selected : NAV_OPEN);
@@ -2632,6 +3110,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		case COMMAND_STOP: stop_loading(window); return 0;
 		case COMMAND_FILE: file_menu(window); return 0;
+#ifdef PELINKS_WINDOWS_MOBILE
+		case COMMAND_TOOLBAR_TOP: set_toolbar_option(window, TOOLBAR_BOTTOM, 0); return 0;
+		case COMMAND_TOOLBAR_BOTTOM: set_toolbar_option(window, TOOLBAR_BOTTOM, 1); return 0;
+		case COMMAND_TOOLBAR_ONE_ROW: set_toolbar_option(window, TOOLBAR_TWO_ROWS, 0); return 0;
+		case COMMAND_TOOLBAR_TWO_ROWS: set_toolbar_option(window, TOOLBAR_TWO_ROWS, 1); return 0;
+#endif
 		case COMMAND_OPEN_LOCAL: choose_file(window); return 0;
 		case COMMAND_CONNECT: network_menu(window); return 0;
 		case COMMAND_DISCONNECT: disconnect_profile(window); return 0;
@@ -2696,6 +3180,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		}
 		break;
 	}
+#ifndef PELINKS_WINDOWS_MOBILE
 	case FINISH_FORM_EDIT:
 		if (form_entry && (HWND)lparam == form_entry && GetFocus() != form_entry)
 			finish_form_edit(window, 1);
@@ -2704,6 +3189,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		if (GetFocus() != address_entry && GetFocus() != toolbar_button(COMMAND_GO)->window)
 			finish_address(window);
 		return 0;
+#endif
 	case WM_TIMER:
 		if (wparam == ACTIVITY_TIMER) {
 			if (!page_modal_depth)
@@ -2804,17 +3290,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		scroll_page(window, old_top);
 		return 0;
 	}
-	case WM_LBUTTONDOWN:
+	case WM_LBUTTONDOWN: {
+		RECT area;
+		int y = HIWORD(lparam);
+
 		if (page_modal_depth)
 			return 0;
 		if (!finish_form_edit(window, 1))
 			return 0;
 		SetFocus(window);
 		finish_address(window);
-		if (page && HIWORD(lparam) >= NAV_HEIGHT) {
+		page_rectangle(window, &area);
+		if (page && y >= area.top && y < area.bottom) {
 			POINT pointer;
 			int link = ce_page_link_at(page, LOWORD(lparam) / cell_width,
-						   current.top + (HIWORD(lparam) - NAV_HEIGHT) / cell_height);
+						   current.top + (y - area.top) / cell_height);
 			int old_active = current.active;
 
 			current.active = link;
@@ -2827,6 +3317,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			follow_link(window, &pointer);
 		}
 		return 0;
+	}
 	case WM_CLOSE: {
 		DWORD error;
 
@@ -2835,6 +3326,9 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		}
 		finish_form_edit(window, 0);
+#ifdef PELINKS_WINDOWS_MOBILE
+		finish_address(window);
+#endif
 		ce_ras_check(&dial_link, &error);
 		if (dial_link.owned && !dial_link.hanging_up &&
 		    MessageBox(window, L"Disconnect from Remote Networking?",
@@ -2890,16 +3384,27 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	MSG message;
 	int result;
 	RECT area;
+	DWORD style = WS_BORDER | WS_SYSMENU | WS_CLIPCHILDREN;
 	WCHAR launch[ADDRESS_CAPACITY + 1];
 	char url[URL_CAPACITY];
 
 	(void)previous;
 	(void)show;
+#ifdef PELINKS_WINDOWS_MOBILE
+	if (!ce_net_startup()) {
+		show_message(NULL, L"Could not start TCP/IP.");
+		return 1;
+	}
+#endif
 	ce_heap_init();
 	ce_tls_adopt_install_seed();
 	browser_instance = instance;
 	library = ce_library_open();
 	ce_state_read(CE_STATE_SETTINGS, &settings, sizeof(settings));
+#ifdef PELINKS_WINDOWS_MOBILE
+	ce_state_read(CE_STATE_TOOLBAR, &toolbar_settings, sizeof(toolbar_settings));
+	toolbar_settings &= TOOLBAR_BOTTOM | TOOLBAR_TWO_ROWS;
+#endif
 	if (settings.proxy[sizeof(settings.proxy) - 1] || !ce_http_set_proxy(settings.proxy))
 		memset(settings.proxy, 0, sizeof(settings.proxy));
 	if (settings.save_history)
@@ -2921,13 +3426,17 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	if (!RegisterClass(&window_class))
 		return 1;
 
+#ifdef PELINKS_WINDOWS_MOBILE
+	style |= WS_VSCROLL;
+	ce_mobile_work_area(&area, (toolbar_settings & TOOLBAR_BOTTOM) != 0);
+#else
 	if (!SystemParametersInfo(SPI_GETWORKAREA, 0, &area, 0)) {
 		area.left = area.top = 0;
 		area.right = GetSystemMetrics(SM_CXSCREEN);
 		area.bottom = GetSystemMetrics(SM_CYSCREEN);
 	}
-	window = CreateWindowEx(WS_EX_NODRAG, window_class.lpszClassName, APP_NAME,
-				WS_BORDER | WS_SYSMENU | WS_CLIPCHILDREN,
+#endif
+	window = CreateWindowEx(WS_EX_NODRAG, window_class.lpszClassName, APP_NAME, style,
 				area.left, area.top, area.right - area.left, area.bottom - area.top,
 				NULL, NULL, instance, NULL);
 	if (!window)

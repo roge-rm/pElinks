@@ -10,7 +10,10 @@ static const WCHAR *const names[][2] = {
 	{L"\\My Documents\\pElinks\\settings.0", L"\\My Documents\\pElinks\\settings.1"},
 	{L"\\My Documents\\pElinks\\history.0", L"\\My Documents\\pElinks\\history.1"},
 	{L"\\My Documents\\pElinks\\cookies.0", L"\\My Documents\\pElinks\\cookies.1"},
-	{L"\\My Documents\\pElinks\\gemini.0", L"\\My Documents\\pElinks\\gemini.1"}
+	{L"\\My Documents\\pElinks\\gemini.0", L"\\My Documents\\pElinks\\gemini.1"},
+#ifdef PELINKS_WINDOWS_MOBILE
+	{L"\\My Documents\\pElinks\\toolbar.0", L"\\My Documents\\pElinks\\toolbar.1"}
+#endif
 };
 
 struct state_header {

@@ -85,6 +85,7 @@
 #define MBEDTLS_SSL_IN_CONTENT_LEN 16384
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 4096
 
+#ifndef PELINKS_WINDOWS_MOBILE
 unsigned long ce_tls_mla(unsigned long *destination, unsigned long source,
 			 unsigned long factor, unsigned long carry);
 #define MULADDC_X1_INIT
@@ -95,6 +96,7 @@ unsigned long ce_tls_mla(unsigned long *destination, unsigned long source,
 #define MBEDTLS_BSWAP64(value) \
 	(((uint64_t)MBEDTLS_BSWAP32((uint32_t)(value)) << 32) | \
 	 (uint64_t)MBEDTLS_BSWAP32((uint32_t)((uint64_t)(value) >> 32)))
+#endif
 
 void *ce_tls_calloc(size_t count, size_t size);
 void ce_tls_free(void *memory);

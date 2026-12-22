@@ -4,6 +4,10 @@
 typedef unsigned long ce_socket;
 #define CE_SOCKET_INVALID ((ce_socket)-1)
 
+#ifdef PELINKS_WINDOWS_MOBILE
+int ce_net_startup(void);
+#endif
+
 #define CE_DNS_ADDRESSES 8
 struct ce_dns_query;
 

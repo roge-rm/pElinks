@@ -5,6 +5,9 @@
 #include "elinks.h"
 
 #include "document/forms.h"
+#ifdef PELINKS_WINDOWS_MOBILE
+#include "document/document.h"
+#endif
 #include "intl/charsets.h"
 #include "util/snprintf.h"
 #include "util/string.h"
@@ -136,6 +139,44 @@ void ce_form_reset(struct ce_form_edit **edits, const struct form *form)
 		}
 	}
 }
+
+#ifdef PELINKS_WINDOWS_MOBILE
+int ce_form_same_control(const struct el_form_control *a, const struct el_form_control *b)
+{
+	return a && b && a->position == b->position && a->type == b->type &&
+		(a->form == b->form ||
+		 (a->form && b->form && a->form->form_num == b->form->form_num));
+}
+
+/* Reflow parses the same response. Keep the edit order for radio groups. */
+int ce_form_copy_edits(struct ce_form_edit **destination, const struct ce_form_edit *source,
+		       const struct document *document)
+{
+	for (; source; source = source->next) {
+		struct ce_form_edit *edit;
+		const struct el_form_control *control = NULL;
+		int link;
+
+		for (link = 0; link < document->nlinks; ++link) {
+			control = get_link_form_control(&document->links[link]);
+			if (ce_form_same_control(control, source->control))
+				break;
+		}
+		if (link == document->nlinks)
+			return 0;
+		edit = calloc(1, sizeof(*edit));
+		if (!edit)
+			return 0;
+		edit->control = control;
+		edit->state = source->state;
+		*destination = edit;
+		if (source->text && !(edit->text = stracpy(source->text)))
+			return 0;
+		destination = &edit->next;
+	}
+	return 1;
+}
+#endif
 
 static int encode(struct string *out, const char *value)
 {

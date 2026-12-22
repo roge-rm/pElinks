@@ -9,4 +9,14 @@ int ce_browser_text(HWND owner, HINSTANCE instance, const WCHAR *title,
 int ce_browser_choose(HWND owner, HINSTANCE instance, const WCHAR *title,
 		      const char *const *items, int count, int *selected, int removable);
 
+#ifdef PELINKS_WINDOWS_MOBILE
+#ifndef WM_DISPLAYCHANGE
+#define WM_DISPLAYCHANGE 0x007e
+#endif
+
+void ce_mobile_work_area(RECT *area, int reserve_sip_button);
+void ce_mobile_keyboard(int show);
+void ce_mobile_fit_dialog(HWND dialog, int width, int height);
+#endif
+
 #endif

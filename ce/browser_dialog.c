@@ -1,11 +1,64 @@
 #include <windows.h>
 #include <stddef.h>
 
+#ifdef PELINKS_WINDOWS_MOBILE
+#include <aygshell.h>
+#include <sipapi.h>
+#endif
+
 #include "browser_dialog.h"
 #include "utf.h"
 
 #define VALUE_CONTROL 100
 #define REMOVE_BUTTON 101
+
+#ifdef PELINKS_WINDOWS_MOBILE
+void ce_mobile_work_area(RECT *area, int reserve_sip_button)
+{
+	SIPINFO sip = { 0 };
+
+	if (!SystemParametersInfo(SPI_GETWORKAREA, 0, area, 0))
+		SetRect(area, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+	sip.cbSize = sizeof(sip);
+	if (SHSipInfo(SPI_GETSIPINFO, 0, &sip, 0) && (sip.fdwFlags & SIPF_ON)) {
+		RECT visible;
+
+		if (IntersectRect(&visible, area, &sip.rcVisibleDesktop))
+			*area = visible;
+	} else if (reserve_sip_button) {
+		HWND button = FindWindow(L"MS_SIPBUTTON", NULL);
+		RECT bounds;
+		int height = GetSystemMetrics(SM_CYMENU);
+		int bottom = GetSystemMetrics(SM_CYSCREEN) - (height > 26 ? height : 26);
+
+		/* Some shells leave the keyboard button inside SPI_GETWORKAREA. */
+		if (button && IsWindowVisible(button) && GetWindowRect(button, &bounds) &&
+		    bounds.top > area->top + (area->bottom - area->top) / 2 &&
+		    bounds.bottom > bounds.top && bounds.left < area->right && bounds.right > area->left)
+			bottom = bounds.top;
+		if (bottom > area->top && bottom < area->bottom)
+			area->bottom = bottom;
+	}
+}
+
+void ce_mobile_keyboard(int show)
+{
+	SipShowIM(show ? SIPF_ON : SIPF_OFF);
+}
+
+void ce_mobile_fit_dialog(HWND dialog, int width, int height)
+{
+	RECT area;
+
+	ce_mobile_work_area(&area, 0);
+	if (width > area.right - area.left)
+		width = area.right - area.left;
+	if (height > area.bottom - area.top)
+		height = area.bottom - area.top;
+	MoveWindow(dialog, (area.left + area.right - width) / 2,
+		   (area.top + area.bottom - height) / 2, width, height, TRUE);
+}
+#endif
 
 struct browser_dialog {
 	HINSTANCE instance;
@@ -18,6 +71,9 @@ struct browser_dialog {
 	int count;
 	int selected;
 	int removable;
+#ifdef PELINKS_WINDOWS_MOBILE
+	int width, height;
+#endif
 };
 
 static HWND control(HWND dialog, struct browser_dialog *data, const WCHAR *name,
@@ -68,6 +124,28 @@ static HWND content(HWND dialog, struct browser_dialog *data, const RECT *area)
 	return window;
 }
 
+#ifdef PELINKS_WINDOWS_MOBILE
+static void layout_dialog_controls(HWND dialog, const struct browser_dialog *data)
+{
+	RECT area;
+	int button_width;
+
+	GetClientRect(dialog, &area);
+	button_width = (area.right - 28) / (data->removable ? 3 : 2);
+	if (button_width > 65)
+		button_width = 65;
+	MoveWindow(GetDlgItem(dialog, VALUE_CONTROL), 8, 8,
+		   area.right - 16, area.bottom - 46, TRUE);
+	MoveWindow(GetDlgItem(dialog, IDOK), area.right - 14 - button_width * 2,
+		   area.bottom - 32, button_width, 24, TRUE);
+	MoveWindow(GetDlgItem(dialog, IDCANCEL), area.right - 8 - button_width,
+		   area.bottom - 32, button_width, 24, TRUE);
+	if (data->removable)
+		MoveWindow(GetDlgItem(dialog, REMOVE_BUTTON), 8, area.bottom - 32,
+			   button_width, 24, TRUE);
+}
+#endif
+
 static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
 {
 	struct browser_dialog *data;
@@ -83,6 +161,12 @@ static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
 		data = (struct browser_dialog *)lp;
 		SetWindowLong(dialog, DWL_USER, (LONG)data);
 		SetWindowText(dialog, data->title);
+#ifdef PELINKS_WINDOWS_MOBILE
+		GetWindowRect(dialog, &area);
+		data->width = area.right - area.left;
+		data->height = area.bottom - area.top;
+		ce_mobile_fit_dialog(dialog, data->width, data->height);
+#endif
 		GetClientRect(dialog, &area);
 		SetRect(&rect, 8, 8, area.right - 8, area.bottom - 38);
 		value = content(dialog, data, &rect);
@@ -103,9 +187,31 @@ static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
 			return TRUE;
 		}
 		SendMessage(dialog, DM_SETDEFID, IDOK, 0);
+#ifdef PELINKS_WINDOWS_MOBILE
+		layout_dialog_controls(dialog, data);
+#endif
 		SetFocus(value);
+#ifdef PELINKS_WINDOWS_MOBILE
+		if (data->text)
+			ce_mobile_keyboard(1);
+#endif
 		return FALSE;
 	}
+#ifdef PELINKS_WINDOWS_MOBILE
+	case WM_DISPLAYCHANGE:
+	case WM_SETTINGCHANGE:
+		data = (struct browser_dialog *)GetWindowLong(dialog, DWL_USER);
+		if (data && GetDlgItem(dialog, VALUE_CONTROL)) {
+			ce_mobile_fit_dialog(dialog, data->width, data->height);
+			layout_dialog_controls(dialog, data);
+		}
+		return FALSE;
+	case WM_DESTROY:
+		data = (struct browser_dialog *)GetWindowLong(dialog, DWL_USER);
+		if (data && data->text)
+			ce_mobile_keyboard(0);
+		break;
+#endif
 	case WM_COMMAND: {
 		int command = LOWORD(wp);
 		HWND value;

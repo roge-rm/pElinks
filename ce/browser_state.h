@@ -7,7 +7,10 @@ enum ce_state_file {
 	CE_STATE_SETTINGS,
 	CE_STATE_HISTORY,
 	CE_STATE_COOKIES,
-	CE_STATE_GEMINI
+	CE_STATE_GEMINI,
+#ifdef PELINKS_WINDOWS_MOBILE
+	CE_STATE_TOOLBAR
+#endif
 };
 
 int ce_state_read(enum ce_state_file kind, void *data, size_t size);
