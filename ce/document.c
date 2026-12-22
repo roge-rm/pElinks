@@ -16,7 +16,9 @@
 #include "util/box.h"
 #include "util/string.h"
 
+#include "browser_charset.h"
 #include "browser_form.h"
+#include "browser_memory.h"
 #include "browser_styles.h"
 #include "library.h"
 
@@ -112,6 +114,14 @@ static void locate_inline_images(struct ce_page *page)
 	page->image_count = retained;
 }
 
+/* Without a header the name tells text from HTML. */
+static int is_text_file(const char *url)
+{
+	size_t length = strcspn(url, "?#");
+
+	return length > 4 && !c_strncasecmp(url + length - 4, ".txt", 4);
+}
+
 struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length,
 			       int width, int height, int show_images, int use_css,
 			       struct ce_stylesheets *stylesheets)
@@ -135,6 +145,9 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	options.box.height = height;
 	options.color_mode = COLOR_MODE_16;
 	options.cp = options.assume_cp = get_cp_index("UTF-8");
+	/* A charset named by the header or the page takes the place of this one. */
+	if (!ce_charset_is_utf8(source, length))
+		options.assume_cp = get_cp_index("windows-1252");
 	options.color_flags = COLOR_ENSURE_CONTRAST;
 	options.margin = 1;
 	options.tables = 1;
@@ -162,8 +175,8 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 		options.add_inline_image = add_inline_image;
 	}
 	type = header ? parse_header(header, "Content-Type", NULL) : NULL;
-	if (type && !c_strncasecmp(type, "text/plain", 10) &&
-	    (!type[10] || type[10] == ';' || type[10] == ' '))
+	if (type ? !c_strncasecmp(type, "text/plain", 10) &&
+		   (!type[10] || type[10] == ';' || type[10] == ' ') : !header && is_text_file(url))
 		options.plain = 1;
 	free(type);
 
@@ -181,6 +194,11 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	else
 		render_html_document(&page->entry, page->document, &buffer);
 	page->entry.head = NULL;
+	/* A failed render can leave forms and links half made. */
+	if (ce_heap_render_failed()) {
+		ce_close_page(page);
+		return NULL;
+	}
 	locate_inline_images(page);
 	sort_links(page->document);
 	for (index = 0; index < page->document->nlinks; ++index) {
@@ -266,6 +284,17 @@ int ce_page_fragment(const struct ce_page *page)
 	}
 	done_string(&fragment);
 	return row;
+}
+
+int ce_page_set_fragment(struct ce_page *page, char *url)
+{
+	struct uri *uri = get_uri(url, URI_BASE_FRAGMENT);
+
+	if (!uri)
+		return -1;
+	done_uri(page->entry.uri);
+	page->entry.uri = uri;
+	return ce_page_fragment(page);
 }
 
 int ce_page_link_count(const struct ce_page *page)
@@ -393,7 +422,9 @@ static void draw_form(struct ce_page *page, const struct el_form_control *contro
 	case FC_SELECT: {
 		int state = ce_page_form_state(page, control);
 
-		text = state >= 0 && state < control->nvalues ? control->labels[state] : "";
+		text = state >= 0 && state < control->nvalues ? control->labels[state] : NULL;
+		if (!text)
+			text = "";
 		from = 2;
 		to -= 2;
 		break;
@@ -432,6 +463,12 @@ static void draw_form(struct ce_page *page, const struct el_form_control *contro
 				++cursor;
 		}
 		form_glyph(page->document, link->points + index, glyph);
+		/* A double-width character takes the next cell too. */
+		if (unicode_to_cell(glyph) == 2 && index + 1 < to &&
+		    link->points[index + 1].y == link->points[index].y) {
+			++index;
+			form_glyph(page->document, link->points + index, UCS_NO_CHAR);
+		}
 	}
 	free(owned);
 }

@@ -18,8 +18,22 @@ struct ce_history {
 	int selected;
 };
 
+/* Where a load goes in the history. An index of 0 or more is an existing entry. */
+enum navigation {
+	/* Loads the page and adds an entry, for a reload after the history was cleared. */
+	NAV_RELOAD = -3,
+	NAV_RELAYOUT = -2,
+	NAV_OPEN = -1
+};
+
+/* True if the addresses differ only after the #. */
+int ce_same_resource(const char *first, const char *second);
+/* True if the address is a place in the page on screen. The entries from first to last are in that page. */
+int ce_history_in_page(const char *current, const char *url, int navigation,
+		       int selected, int first, int last);
+
 void ce_history_update(struct ce_history *history, const struct ce_location *location);
-/* A nonnegative index visits an existing entry; -1 adds a new visit. */
+/* An index of 0 or more visits an existing entry. Any other adds a new visit. */
 void ce_history_visit(struct ce_history *history, const struct ce_location *location, int index);
 const struct ce_location *ce_history_at(const struct ce_history *history, int index);
 void ce_history_record(struct ce_history *history, const struct ce_location *location);

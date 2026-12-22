@@ -16,8 +16,8 @@
 #include "compat/stdlib_extra.h"
 
 #define EDIT_LIMIT 64
-#define FIELD_LIMIT 1024
-#define FORM_LIMIT 8192
+/* UTF-8 takes up to three bytes for each UTF-16 unit. */
+#define FIELD_LIMIT (CE_FORM_TEXT_LIMIT * 3 + 1)
 
 /* The native reader opens the Unicode path and enforces the remaining limit. */
 int ce_browser_upload_read(const char *path, unsigned int limit, char **data, unsigned int *length);
@@ -187,7 +187,7 @@ static int encode(struct string *out, const char *value)
 		char escaped[3];
 		int count;
 
-		if (out->length >= FORM_LIMIT)
+		if (out->length >= CE_FORM_LIMIT)
 			return 0;
 		if (ch == '\r' || ch == '\n') {
 			if (ch == '\r' && *value == '\n')
@@ -218,7 +218,7 @@ static int encode(struct string *out, const char *value)
 static int append_field(struct string *out, const char *name, const char *value)
 {
 	return (!out->length || add_char_to_string(out, '&')) && encode(out, name) &&
-		add_char_to_string(out, '=') && encode(out, value) && out->length <= FORM_LIMIT;
+		add_char_to_string(out, '=') && encode(out, value) && out->length <= CE_FORM_LIMIT;
 }
 
 int ce_form_file_supported(const struct el_form_control *control)
@@ -340,6 +340,26 @@ static int append_multipart(struct string *out, struct multipart *form,
 	return append_part(out, form, "\r\n", 2);
 }
 
+/* An image button sends where it was clicked. A label has no such place, so it sends 0,0. */
+static int add_image(struct string *out, const char *name, struct multipart *multipart)
+{
+	static const char *const axes[] = { "x", "y" };
+	int axis, success = 1;
+
+	for (axis = 0; success && axis < 2; ++axis) {
+		struct string field;
+
+		if (!init_string(&field))
+			return 0;
+		success = (!name || !*name || (add_to_string(&field, name) && add_char_to_string(&field, '.'))) &&
+			add_to_string(&field, axes[axis]) &&
+			(multipart ? append_multipart(out, multipart, field.source, "0", NULL) :
+			 append_field(out, field.source, "0"));
+		done_string(&field);
+	}
+	return success;
+}
+
 static int add_control(struct string *out, const struct ce_form_edit *edits,
 		       const struct el_form_control *item, const struct el_form_control *submit,
 		       struct conv_table *table, struct multipart *multipart)
@@ -350,7 +370,11 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	int state;
 	int success;
 
-	if (!item->name || !*item->name || item->mode == FORM_MODE_DISABLED)
+	if (item->mode == FORM_MODE_DISABLED)
+		return 1;
+	if (item->type == FC_IMAGE)
+		return item != submit || add_image(out, item->name, multipart);
+	if (!item->name || !*item->name)
 		return 1;
 	switch (item->type) {
 	case FC_SUBMIT:
@@ -359,7 +383,6 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 		break;
 	case FC_RESET:
 	case FC_BUTTON:
-	case FC_IMAGE:
 		return 1;
 	case FC_FILE:
 		edit = find_edit(edits, item);
@@ -377,7 +400,7 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 		state = ce_form_state(edits, item);
 		if (state < 0 || state >= item->nvalues)
 			return 1;
-		value = item->values[state];
+		value = item->values[state] ? item->values[state] : "";
 		break;
 	case FC_TEXT:
 	case FC_PASSWORD:
@@ -421,15 +444,54 @@ static int submit_get(const char *action, struct string *fields, struct ce_form_
 	return 1;
 }
 
+static int compare_position(const void *first, const void *second)
+{
+	const struct el_form_control *a = *(const struct el_form_control *const *)first;
+	const struct el_form_control *b = *(const struct el_form_control *const *)second;
+
+	return a->position < b->position ? -1 : a->position > b->position;
+}
+
+/* The form's list is in the order the renderer met the controls. Tables change
+ * that order and can add a control twice. Returns the controls in document order. */
+static const struct el_form_control **ordered_controls(const struct ce_form_edit *edits,
+						       const struct el_form_control *submit, int *count)
+{
+	struct form *form = submit->form;
+	const struct el_form_control **controls;
+	const struct el_form_control *item;
+	int total = 0, kept = 0, index;
+
+	foreach (item, form->items)
+		++total;
+	controls = malloc((total + 1) * sizeof(*controls));
+	if (!controls)
+		return NULL;
+	total = 0;
+	foreach (item, form->items)
+		controls[total++] = item;
+	qsort((void *)controls, total, sizeof(*controls), compare_position);
+	for (index = 0; index < total; ++index) {
+		item = controls[index];
+		if (!kept || controls[kept - 1]->position != item->position)
+			controls[kept++] = item;
+		else if (item == submit || (controls[kept - 1] != submit && find_edit(edits, item)))
+			controls[kept - 1] = item;
+	}
+	*count = kept;
+	return controls;
+}
+
 int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_control *submit,
 		   int codepage, struct ce_form_submission *result)
 {
-	const struct el_form_control *item;
+	const struct el_form_control **controls;
 	struct form *form = submit->form;
 	struct string fields;
 	struct conv_table *table;
 	struct multipart multipart;
 	struct multipart *parts = NULL;
+	int count, index;
 	int success = 0;
 
 	memset(result, 0, sizeof(*result));
@@ -447,9 +509,18 @@ int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_contro
 			 "----pElinksFormBoundary%08lx", ++next_boundary);
 	}
 	table = get_translation_table(get_cp_index("UTF-8"), codepage);
-	foreach (item, form->items) {
-		if (!add_control(&fields, edits, item, submit, table, parts))
-			goto done;
+	controls = ordered_controls(edits, submit, &count);
+	if (!controls)
+		goto done;
+	for (index = 0; index < count; ++index) {
+		if (!add_control(&fields, edits, controls[index], submit, table, parts))
+			break;
+	}
+	free((void *)controls);
+	if (index < count) {
+		if (!parts && fields.length >= CE_FORM_LIMIT)
+			result->upload_error = CE_FORM_TOO_LARGE;
+		goto done;
 	}
 	if (form->method == FORM_METHOD_GET) {
 		success = submit_get(form->action, &fields, result);

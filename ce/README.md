@@ -22,8 +22,10 @@ Use GNU Make, GNU cpp, Python 3 and Pillow on the build host. The
 `CE_MBEDTLS` to use a different compatible source tree.
 
 Copy `build/ce/pElinks.exe` to the 360LX or its CompactFlash card.
-File > Open File or Ctrl+O opens a local HTML file up to 128 KB. Tab and Shift+Tab move
-through links and form fields. Click a text field or tab to it to type in
+Starting pElinks again brings up the copy that is already running.
+Tap the folder in the toolbar, or Browse > File on Windows Mobile, for Open
+File and Save Page. Open File or Ctrl+O opens a local HTML or text file up
+to 512 KB. Tab and Shift+Tab move through links and form fields. Click a text field or tab to it to type in
 place. Enter saves a single-line field. In a text area, Enter starts a
 new line. Tab saves and moves on, and Escape cancels the current edit.
 Enter opens the selected link or activates the selected button.
@@ -39,7 +41,7 @@ Remote Networking profile. Escape stops dialling or loading.
 
 Browse opens the history, bookmarks and Find controls.
 Ctrl+D adds a bookmark, Ctrl+B opens bookmarks and Ctrl+H opens history.
-Press / or Ctrl+F to search the page and F3 for the next match. File > Save
+Press / or Ctrl+F to search the page and F3 for the next match. Save
 Page or Ctrl+S saves the current web response. Browse > Bookmarks imports and exports XBEL.
 There is room for 24 bookmarks. Imported folders are flattened into
 the bookmark list.
@@ -62,10 +64,13 @@ stored under `\My Documents\pElinks`.
 
 Forms support GET, URL-encoded POST and multipart uploads. Choose a file
 in the form, then submit it. The whole upload can be up to 128 KiB.
+Other forms can be up to 64 KiB once encoded, and a text field holds up to
+4096 characters.
 Web pages and gzip-encoded downloads can be up to 512 KiB after
 decompression. Other HTTP downloads are saved to your chosen location as
-they arrive, up to 16 MiB. The title shows the bytes received. If a
-page exceeds the rendering budget, pElinks keeps the page already open.
+they arrive, up to 16 MiB. The title shows the bytes received. If the
+finished file can't be renamed, pElinks keeps it and shows its temporary
+name. If a page exceeds the rendering budget, pElinks keeps the page already open.
 
 Choose Browse > View > Use Page Styles for basic CSS, including
 hidden elements. Load External Stylesheets allows up to four additional
@@ -75,9 +80,15 @@ Open a `gopher://` or `gemini://` address to browse those services over
 the current connection. The HTTP proxy setting applies to web addresses.
 Gopher and Gemini responses can be up to 256 KiB.
 Gemini uses the private seed and remembers the first valid server
-certificate for a host and port. pElinks stops if that certificate changes.
-Use Browse > Settings > Clear Gemini Trust after checking a certificate
-change with the capsule operator. Gemini client certificates are unsupported.
+certificate for a host and port. If that certificate changes, pElinks asks
+before trusting the new one. Check the change with the capsule operator
+first. It remembers up to 32 certificates and asks before dropping the
+oldest. Browse > Settings > Clear Gemini Trust removes them all. Gemini
+client certificates are unsupported.
+
+If a secure connection closes early on a page that gave no length, pElinks
+shows what arrived with "Page may be incomplete." Downloads stop with an
+error instead.
 
 Choose Browse > View > Show Images to load pictures below their labels. This
 is off when pElinks starts. Images load one at a time after the text.
@@ -88,6 +99,14 @@ image maps use labels. If you've edited a form, the setting takes effect
 on the next page.
 
 The [installation guide](INSTALL.md) covers CompactFlash and network setup.
+
+## Tests
+
+The network, storage and form tests run on the build host with gcc.
+
+```sh
+make -C ce/tests
+```
 
 ## Build the release ZIP
 

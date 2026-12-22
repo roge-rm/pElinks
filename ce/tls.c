@@ -9,7 +9,7 @@
 #include "psa/crypto.h"
 
 #include "../common/tls_ca_key.h"
-#include "browser_state.h"
+#include "gemini_pins.h"
 #include "tls.h"
 #include "tls_platform.h"
 
@@ -19,7 +19,6 @@
 #define CE_TLS_SESSION_LIFE (15UL * 60)
 #define CE_TLS_KEY_LENGTH 8
 #define CE_TLS_BUNDLE_MAGIC "PLCA0002"
-#define CE_GEMINI_PIN_LIMIT 32
 
 enum tls_error {
 	TLS_BAD_CLOCK = -100001,
@@ -70,18 +69,6 @@ static struct {
 	unsigned long authenticated_tick;
 	unsigned long certificate_expiry;
 } saved;
-
-struct gemini_pin {
-	char host[254];
-	unsigned short port;
-	unsigned long expiry;
-	unsigned char fingerprint[32];
-};
-
-struct gemini_pins {
-	unsigned int count;
-	struct gemini_pin entries[CE_GEMINI_PIN_LIMIT];
-};
 
 union allocation_header {
 	size_t length;
@@ -173,7 +160,7 @@ static int init_random(struct tls_connection *connection)
 {
 	void *file = ce_tls_open_seed(connection->seed);
 	unsigned char replacement[CE_TLS_SEED_SIZE];
-	static const unsigned char personalization[] = "pElinks CE TLS";
+	unsigned char personalization[CE_TLS_PERSONAL_SIZE];
 	int status = TLS_BAD_SEED;
 	unsigned int different = 0;
 	unsigned int index;
@@ -185,6 +172,8 @@ static int init_random(struct tls_connection *connection)
 	if (!different)
 		goto out;
 
+	/* The secret is the seed. The rest makes a copied seed give different output. */
+	ce_tls_personalise(file, personalization);
 	mbedtls_ctr_drbg_set_entropy_len(&connection->rng, sizeof(connection->seed));
 	if (mbedtls_ctr_drbg_seed(&connection->rng, seed_once, connection,
 				  personalization, sizeof(personalization)) != 0 ||
@@ -411,51 +400,17 @@ static void close_tls(void *context)
 	active = NULL;
 }
 
-static int store_gemini_pin(const char *host, unsigned short port,
-			    unsigned long date, unsigned long expiry, const unsigned char *fingerprint)
+static int check_gemini_pin(const struct tls_connection *connection, unsigned long date,
+			    unsigned long expiry, const unsigned char *fingerprint)
 {
-	struct gemini_pins *pins;
-	struct gemini_pin *pin;
-	unsigned int index;
-	int status = TLS_GEMINI_PIN_STORE;
-
-	pins = calloc(1, sizeof(*pins));
-	if (!pins)
-		return TLS_NO_MEMORY;
-	if (!ce_state_read(CE_STATE_GEMINI, pins, sizeof(*pins)) && ce_state_exists(CE_STATE_GEMINI))
-		goto done;
-	if (pins->count > CE_GEMINI_PIN_LIMIT)
-		goto done;
-	for (index = 0; index < pins->count; ++index) {
-		pin = &pins->entries[index];
-		if (!memchr(pin->host, 0, sizeof(pin->host)))
-			goto done;
-		if (pin->port == port && !strcmp(pin->host, host)) {
-			status = memcmp(pin->fingerprint, fingerprint, sizeof(pin->fingerprint)) ?
-				TLS_GEMINI_CHANGED : date > pin->expiry ? TLS_PEER_DATE : 0;
-			goto done;
-		}
+	switch (ce_pin_check(connection->host, connection->port, date, expiry, fingerprint)) {
+	case CE_PIN_OK: return 0;
+	case CE_PIN_CHANGED: return TLS_GEMINI_CHANGED;
+	case CE_PIN_FULL: return TLS_GEMINI_PIN_LIMIT;
+	case CE_PIN_EXPIRED: return TLS_PEER_DATE;
+	case CE_PIN_NO_MEMORY: return TLS_NO_MEMORY;
+	default: return TLS_GEMINI_PIN_STORE;
 	}
-	if (pins->count == CE_GEMINI_PIN_LIMIT) {
-		status = TLS_GEMINI_PIN_LIMIT;
-		goto done;
-	}
-	pin = &pins->entries[pins->count++];
-	strcpy(pin->host, host);
-	pin->port = port;
-	pin->expiry = expiry;
-	memcpy(pin->fingerprint, fingerprint, sizeof(pin->fingerprint));
-	if (ce_state_write(CE_STATE_GEMINI, pins, sizeof(*pins)))
-		status = 0;
-
-done:
-	free(pins);
-	return status;
-}
-
-int ce_gemini_clear_pins(void)
-{
-	return ce_state_clear(CE_STATE_GEMINI);
 }
 
 static int authenticate_gemini(struct tls_connection *connection)
@@ -482,7 +437,7 @@ static int authenticate_gemini(struct tls_connection *connection)
 		return TLS_PEER_DATE;
 	if (mbedtls_sha256(peer->raw.p, peer->raw.len, fingerprint, 0))
 		return TLS_PEER_CHAIN;
-	return store_gemini_pin(connection->host, connection->port, date, expiry, fingerprint);
+	return check_gemini_pin(connection, date, expiry, fingerprint);
 }
 
 static void *open_tls_connection(ce_socket socket, const char *host, unsigned short port,
@@ -518,6 +473,8 @@ static void *open_tls_connection(ce_socket socket, const char *host, unsigned sh
 	strcpy(connection->host, host);
 	if (gemini) {
 		char *letter;
+
+		ce_pin_decline();
 
 		for (letter = connection->host; *letter; ++letter)
 			if (*letter >= 'A' && *letter <= 'Z')
@@ -655,7 +612,11 @@ static int read_tls(void *context, void *data, int length, int *error)
 	}
 	if (want_io(status))
 		return CE_HTTP_AGAIN;
-	*error = status == MBEDTLS_ERR_SSL_CONN_EOF || !status ? TLS_PEER_TRUNCATED : status;
+	if (status == MBEDTLS_ERR_SSL_CONN_EOF || !status) {
+		*error = TLS_PEER_TRUNCATED;
+		return CE_HTTP_CUT_OFF;
+	}
+	*error = status;
 	return -1;
 }
 
@@ -727,7 +688,7 @@ const char *ce_gemini_tls_error_text(int error)
 	case TLS_PEER_DATE: return "Certificate date invalid. Check the device clock";
 	case TLS_PEER_CHAIN: return "The Gemini certificate is invalid";
 	case TLS_PEER_TRUNCATED: return "The Gemini connection closed early";
-	case TLS_GEMINI_CHANGED: return "Gemini certificate changed. Check the server before clearing trust";
+	case TLS_GEMINI_CHANGED: return "The Gemini certificate changed";
 	case TLS_GEMINI_PIN_STORE: return "Could not read or save Gemini trust settings";
 	case TLS_GEMINI_PIN_LIMIT: return "Gemini trust settings are full";
 	default: return "Could not secure the Gemini connection";

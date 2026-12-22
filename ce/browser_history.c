@@ -3,6 +3,21 @@
 #include "browser_history.h"
 #include "browser_state.h"
 
+int ce_same_resource(const char *first, const char *second)
+{
+	size_t length = strcspn(first, "#");
+
+	return length == strcspn(second, "#") && !memcmp(first, second, length);
+}
+
+int ce_history_in_page(const char *current, const char *url, int navigation,
+		       int selected, int first, int last)
+{
+	if (navigation == NAV_OPEN)
+		return ce_same_resource(current, url) && (strchr(url, '#') || strcmp(current, url));
+	return navigation >= first && navigation <= last && navigation != selected;
+}
+
 void ce_history_update(struct ce_history *history, const struct ce_location *location)
 {
 	if (history->count)

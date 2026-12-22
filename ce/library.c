@@ -198,6 +198,11 @@ static int valid_bookmark(const char *url, const char *title)
 		title && strlen(title) < CE_LIBRARY_TITLE_SIZE;
 }
 
+int ce_library_full(const struct ce_library *library, const char *url)
+{
+	return library && bookmark_index(&library->data, url) == CE_BOOKMARK_LIMIT;
+}
+
 int ce_library_add(struct ce_library *library, const char *url, const char *title)
 {
 	struct library_data *copy;

@@ -6,11 +6,16 @@ struct el_form_control;
 struct form;
 
 #define CE_FORM_UPLOAD_LIMIT (128 * 1024)
+/* A form without files, once encoded. */
+#define CE_FORM_LIMIT (64 * 1024)
+/* The longest edited field in UTF-16 units. */
+#define CE_FORM_TEXT_LIMIT 4096
 
 enum ce_form_upload_error {
 	CE_FORM_UPLOAD_OK,
 	CE_FORM_UPLOAD_TOO_LARGE,
-	CE_FORM_UPLOAD_UNREADABLE
+	CE_FORM_UPLOAD_UNREADABLE,
+	CE_FORM_TOO_LARGE
 };
 
 struct ce_form_submission {

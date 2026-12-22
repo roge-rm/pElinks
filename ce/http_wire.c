@@ -32,7 +32,11 @@ static int read_size(const char *text, int base, int limit, int *length)
 		size = size * base + digit;
 		++text;
 	}
-	if (text == start || (*text && !(base == 16 && *text == ';')))
+	if (text == start)
+		return 0;
+	while (*text == ' ' || *text == '\t')
+		++text;
+	if (*text && !(base == 16 && *text == ';'))
 		return 0;
 	*length = size;
 	return 1;
@@ -44,9 +48,9 @@ static int response_status(const char *header, int length)
 	int status = 0;
 	int i;
 
-	if (length < 16 || strncmp(header, "HTTP/1.", 7) ||
+	if (length < 14 || strncmp(header, "HTTP/1.", 7) ||
 	    (header[7] != '0' && header[7] != '1') || header[8] != ' ' ||
-	    (header[12] != ' ' && header[12] != '\r'))
+	    (header[12] != ' ' && header[12] != '\r' && header[12] != '\n'))
 		return 0;
 	for (i = 9; i != 12; ++i) {
 		if (header[i] < '0' || header[i] > '9')
@@ -84,13 +88,61 @@ static int connection_has_token(char *header, const char *token)
 	return 0;
 }
 
+/* Returns 1 for a length, 0 without one and -1 for an invalid or conflicting one. */
+static int content_length(char *header, int *length)
+{
+	char *value;
+	char *next = NULL;
+	int found = 0;
+
+	while ((value = parse_header(header, "Content-Length", &next)) != NULL) {
+		char *part = value;
+
+		/* A proxy can join repeated headers with commas. */
+		while (part) {
+			char *comma = strchr(part, ',');
+			int size;
+			int parsed;
+
+			if (comma)
+				*comma = 0;
+			part += strspn(part, " \t");
+			parsed = read_size(part, 10, INT_MAX, &size);
+			if (parsed < 0)
+				size = INT_MAX;
+			if (!parsed || (found && size != *length)) {
+				mem_free(value);
+				return -1;
+			}
+			*length = size;
+			found = 1;
+			part = comma ? comma + 1 : NULL;
+		}
+		mem_free(value);
+		header = next;
+	}
+	return found;
+}
+
+static int is_redirect(struct ce_http_wire *wire)
+{
+	char *location;
+
+	if (wire->status != 301 && wire->status != 302 && wire->status != 303 &&
+	    wire->status != 307 && wire->status != 308)
+		return 0;
+	location = parse_header(wire->header, "Location", NULL);
+	mem_free_if(location);
+	return location != NULL;
+}
+
 static enum ce_http_error read_header(struct ce_http_wire *wire)
 {
 	char *encoding;
 	char *transfer;
-	char *length;
 	char *next = NULL;
 	char *duplicate;
+	int length;
 	enum ce_http_error error = CE_HTTP_OK;
 
 	wire->status = response_status(wire->header, wire->header_length);
@@ -107,7 +159,8 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 		return CE_HTTP_OK;
 	}
 
-	encoding = parse_header(wire->header, "Content-Encoding", NULL);
+	/* The body of a redirect is never decoded. */
+	encoding = is_redirect(wire) ? NULL : parse_header(wire->header, "Content-Encoding", NULL);
 	if (encoding && c_strcasecmp(encoding, "identity")) {
 #ifdef CONFIG_CE_GZIP
 		wire->gzip = !c_strcasecmp(encoding, "gzip") || !c_strcasecmp(encoding, "x-gzip");
@@ -124,27 +177,18 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 	if (duplicate)
 		error = CE_HTTP_BAD_RESPONSE;
 	mem_free_if(duplicate);
-	next = NULL;
-	length = parse_header(wire->header, "Content-Length", &next);
-	duplicate = next ? parse_header(next, "Content-Length", NULL) : NULL;
-	if (duplicate || (transfer && length))
-		error = CE_HTTP_BAD_RESPONSE;
-	mem_free_if(duplicate);
+	length = content_length(wire->header, &wire->remaining);
 
 	if (!error && transfer && c_strcasecmp(transfer, "chunked"))
 		error = CE_HTTP_UNSUPPORTED_ENCODING;
-	if (!error && length) {
-		int parsed = read_size(length, 10, INT_MAX, &wire->remaining);
-
-		if (parsed <= 0)
-			error = parsed < 0 ? CE_HTTP_TOO_LARGE : CE_HTTP_BAD_RESPONSE;
-	}
+	if (!error && !transfer && length < 0)
+		error = CE_HTTP_BAD_RESPONSE;
 	if (!error && wire->status < 300 && wire->begin_body)
 		error = wire->begin_body(wire->body_context, wire->header, wire->status,
 					 wire->gzip, &wire->body_limit, &wire->streamed);
 	if (!error && wire->streamed && (!wire->write_body || wire->gzip))
 		error = CE_HTTP_BAD_RESPONSE;
-	if (!error && length && wire->remaining > wire->body_limit)
+	if (!error && !transfer && length && wire->remaining > wire->body_limit)
 		error = CE_HTTP_TOO_LARGE;
 
 	if (!error && transfer) {
@@ -155,12 +199,12 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 	} else if (!error) {
 		wire->framing = CE_HTTP_CLOSE_BODY;
 	}
-	if (!error && (length || transfer) &&
+	/* Close when both are sent, as the end of the body is in doubt. */
+	if (!error && !length != !transfer &&
 	    !connection_has_token(wire->header, "close") &&
 	    (wire->header[7] == '1' || connection_has_token(wire->header, "keep-alive")))
 		wire->reusable = 1;
 	mem_free_if(transfer);
-	mem_free_if(length);
 	return error;
 }
 
@@ -194,6 +238,14 @@ static enum ce_http_error read_chunk_line(struct ce_http_wire *wire, char byte)
 	}
 	wire->line_length = 0;
 	return CE_HTTP_OK;
+}
+
+static int header_finished(const struct ce_http_wire *wire)
+{
+	const char *end = wire->header + wire->header_length;
+
+	return wire->header_length >= 3 && end[-1] == '\n' &&
+		(end[-2] == '\n' || (end[-2] == '\r' && end[-3] == '\n'));
 }
 
 int ce_http_wire_start(struct ce_http_wire *wire, int body_limit)
@@ -233,8 +285,7 @@ enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data
 			if (wire->header_length == CE_HTTP_MAX_HEADER)
 				return CE_HTTP_TOO_LARGE;
 			wire->header[wire->header_length++] = *data;
-			if (wire->header_length >= 4 && *data == '\n' &&
-			    !memcmp(wire->header + wire->header_length - 4, "\r\n\r\n", 4)) {
+			if (header_finished(wire)) {
 				wire->header[wire->header_length] = 0;
 				error = read_header(wire);
 			}
@@ -295,7 +346,8 @@ enum ce_http_error ce_http_wire_end(struct ce_http_wire *wire)
 enum ce_http_error ce_http_wire_decode(struct ce_http_wire *wire)
 {
 #ifdef CONFIG_CE_GZIP
-	if (wire->gzip) {
+	/* An empty reply has no gzip header or trailer. */
+	if (wire->gzip && wire->body.length) {
 		char *decoded;
 		int length;
 		enum ce_http_error error = ce_http_gunzip(wire->body.source, wire->body.length,

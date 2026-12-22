@@ -61,6 +61,7 @@ struct ce_http_request {
 	struct ce_http_proxy proxy;
 	struct ce_cookie_jar **cookies;
 	int same_origin;
+	int user_chosen;
 	int cookies_received;
 	struct ce_dns_query *query;
 	unsigned long addresses[CE_DNS_ADDRESSES];
@@ -307,6 +308,13 @@ static int same_origin(const struct uri *a, const struct uri *b)
 		!c_strncasecmp(a->host, b->host, a->hostlen);
 }
 
+static int https_upgrade(const struct uri *from, const struct uri *to)
+{
+	return from->protocol == PROTOCOL_HTTP && to->protocol == PROTOCOL_HTTPS &&
+		get_uri_port(from) == 80 && get_uri_port(to) == 443 && from->hostlen == to->hostlen &&
+		!c_strncasecmp(from->host, to->host, to->hostlen);
+}
+
 static int reuse_connection(struct ce_http_request *request, unsigned long now)
 {
 	if (request->post_body || request->auth_token || !ce_http_idle(now) ||
@@ -418,7 +426,8 @@ static void start_url(struct ce_http_request *request, char *url, unsigned long 
 	else if (request->uri && request->uri->protocol == PROTOCOL_HTTPS &&
 		 next->protocol == PROTOCOL_HTTP)
 		error = CE_HTTP_INSECURE_REDIRECT;
-	else if (request->uri && request->post_body && !same_origin(request->uri, next))
+	else if (request->uri && request->post_body && !same_origin(request->uri, next) &&
+		 !https_upgrade(request->uri, next))
 		error = CE_HTTP_INSECURE_REDIRECT;
 	else if (next->protocol == PROTOCOL_HTTPS && !request->tls)
 		error = CE_HTTP_NO_TLS;
@@ -429,7 +438,8 @@ static void start_url(struct ce_http_request *request, char *url, unsigned long 
 		return;
 	}
 
-	if (origin && !same_origin(origin, next))
+	if (origin && !same_origin(origin, next) &&
+	    !(request->user_chosen && request->uri && https_upgrade(request->uri, next)))
 		request->same_origin = 0;
 	disconnect(request);
 	if (request->uri)
@@ -481,8 +491,11 @@ static struct ce_http_request *start_request(char *url, const struct ce_http_tls
 			return request;
 		}
 	}
-	if (origin && *origin)
+	request->user_chosen = !origin;
+	if (origin) {
 		source = get_uri((char *)origin, URI_BASE);
+		request->same_origin = source != NULL;
+	}
 	start_url(request, url, now, source);
 	if (source)
 		done_uri(source);
@@ -899,6 +912,20 @@ static void finish_body(struct ce_http_request *request, unsigned long now)
 		finish_response(request, now);
 }
 
+/* Keeps a page that has no length to check against. Other replies need all their data. */
+static int accept_cut_off(struct ce_http_request *request)
+{
+	const struct ce_http_wire *wire = &request->wire;
+
+	if (request->proxy_stage || wire->framing != CE_HTTP_CLOSE_BODY || wire->streamed ||
+	    !wire->body.length || request->body_limit != CE_HTTP_MAX_BODY)
+		return 0;
+	if (ce_http_wire_decode(&request->wire))
+		return 0;
+	request->response.incomplete = 1;
+	return 1;
+}
+
 static void finish_tunnel(struct ce_http_request *request)
 {
 	if (request->wire.status < 200 || request->wire.status >= 300 || request->wire.trailing) {
@@ -936,6 +963,10 @@ static void read_response(struct ce_http_request *request, unsigned long now)
 		return;
 	if (count <= 0 && retry_idle_connection(request, now))
 		return;
+	if (count == CE_HTTP_CUT_OFF && accept_cut_off(request)) {
+		finish_response(request, now);
+		return;
+	}
 	if (count < 0) {
 		fail(request, request->proxy_stage ? CE_HTTP_PROXY_ERROR :
 		     request->tls_context ? CE_HTTP_TLS_ERROR : CE_HTTP_IO_ERROR);
@@ -1032,8 +1063,7 @@ enum ce_http_error ce_http_error(const struct ce_http_request *request, int *nat
 
 void ce_http_resumed(struct ce_http_request *request, unsigned long now)
 {
-	if (request->stage == CE_HTTP_RECEIVE)
-		request->activity = now;
+	request->activity = now;
 }
 
 unsigned long ce_http_received(const struct ce_http_request *request)

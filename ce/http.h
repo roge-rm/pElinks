@@ -6,6 +6,8 @@
 #include "net.h"
 
 #define CE_HTTP_AGAIN (-2)
+/* The connection closed without the TLS goodbye, so data may be missing. */
+#define CE_HTTP_CUT_OFF (-3)
 #define CE_HTTP_MAX_IMAGE (256 * 1024)
 
 struct ce_http_request;
@@ -58,6 +60,8 @@ struct ce_http_response {
 	int length;
 	int status;
 	int streamed;
+	/* The reply gave no length and was cut off. */
+	int incomplete;
 };
 
 struct ce_http_body_sink {
@@ -67,7 +71,8 @@ struct ce_http_body_sink {
 	enum ce_http_error (*write)(void *context, const char *data, int length);
 };
 
-/* Step from the window's timer. Closing a pending request cancels it. */
+/* A NULL origin is an address the user chose. SameSite=Strict cookies go with it.
+ * Step from the window's timer. Closing a pending request cancels it. */
 struct ce_http_request *ce_http_start(char *url, const struct ce_http_tls *tls,
 				      unsigned long now, const char *origin, const char *body,
 				      struct ce_cookie_jar **cookies);
@@ -85,6 +90,7 @@ struct ce_http_request *ce_http_start_image(char *url, const struct ce_http_tls 
 struct ce_http_request *ce_http_start_stylesheet(char *url, const struct ce_http_tls *tls,
 						 unsigned long now);
 enum ce_http_stage ce_http_step(struct ce_http_request *request, unsigned long now);
+/* The time before this doesn't count towards a timeout. */
 void ce_http_resumed(struct ce_http_request *request, unsigned long now);
 unsigned long ce_http_received(const struct ce_http_request *request);
 enum ce_http_error ce_http_error(const struct ce_http_request *request, int *native_error);

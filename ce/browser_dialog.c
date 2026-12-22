@@ -7,6 +7,7 @@
 #endif
 
 #include "browser_dialog.h"
+#include "browser_text.h"
 #include "utf.h"
 
 #define VALUE_CONTROL 100
@@ -114,8 +115,11 @@ static HWND content(HWND dialog, struct browser_dialog *data, const RECT *area)
 		return NULL;
 	for (i = 0; i < data->count; ++i) {
 		WCHAR label[160];
+		char text[480];
 
-		if (!ce_utf8_to_wide(data->items[i], label, sizeof(label) / sizeof(label[0])))
+		if (data->items[i])
+			ce_shorten_text(data->items[i], text, sizeof(text), sizeof(label) / sizeof(label[0]));
+		if (!data->items[i] || !ce_utf8_to_wide(text, label, sizeof(label) / sizeof(label[0])))
 			ce_utf8_to_wide("(Untitled)", label, sizeof(label) / sizeof(label[0]));
 		if (SendMessage(window, LB_ADDSTRING, 0, (LPARAM)label) < 0)
 			return NULL;

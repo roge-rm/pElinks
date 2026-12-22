@@ -499,7 +499,7 @@ end_parse:
 	fc->id = get_attr_val(attr, "id", html_context->doc_cp);
 	fc->name = get_attr_val(attr, "name", html_context->doc_cp);
 	fc->default_state = preselect < 0 ? 0 : preselect;
-	fc->default_value = order ? stracpy(values[fc->default_state]) : stracpy("");
+	fc->default_value = order ? stracpy(empty_string_or_(values[fc->default_state])) : stracpy("");
 	fc->nvalues = order;
 	fc->values = values;
 	fc->menu = detach_menu(&lnk_menu);

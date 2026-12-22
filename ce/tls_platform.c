@@ -1,7 +1,18 @@
 #include <windows.h>
+#ifdef PELINKS_WINDOWS_MOBILE
+#include <winioctl.h>
+#endif
 #include <string.h>
 
 #include "tls_platform.h"
+
+#ifdef PELINKS_WINDOWS_MOBILE
+#ifndef IOCTL_HAL_GET_DEVICEID
+#define IOCTL_HAL_GET_DEVICEID 0x01010054UL
+#endif
+BOOL KernelIoControl(DWORD code, LPVOID input, DWORD input_size, LPVOID output,
+		     DWORD output_size, LPDWORD returned);
+#endif
 
 static int path_near_executable(WCHAR path[MAX_PATH], const WCHAR *name)
 {
@@ -72,6 +83,52 @@ void *ce_tls_open_seed(unsigned char seed[CE_TLS_SEED_SIZE])
 		return NULL;
 	}
 	return file;
+}
+
+void ce_tls_personalise(void *file, unsigned char data[CE_TLS_PERSONAL_SIZE])
+{
+	static const char label[16] = "pElinks CE TLS";
+	struct {
+		SYSTEMTIME time;
+		DWORD ticks;
+		MEMORYSTATUS memory;
+		DWORD volume;
+		DWORD id[2];
+		FILETIME created;
+	} parts;
+	BY_HANDLE_FILE_INFORMATION info;
+	DWORD device[64];
+	unsigned int index;
+	unsigned int start = sizeof(label) + sizeof(parts);
+#ifdef PELINKS_WINDOWS_MOBILE
+	DWORD returned;
+#endif
+
+	memset(&parts, 0, sizeof(parts));
+	memset(device, 0, sizeof(device));
+	GetSystemTime(&parts.time);
+	parts.ticks = GetTickCount();
+	parts.memory.dwLength = sizeof(parts.memory);
+	GlobalMemoryStatus(&parts.memory);
+	memset(&info, 0, sizeof(info));
+	if (GetFileInformationByHandle(file, &info)) {
+		parts.volume = info.dwVolumeSerialNumber;
+		parts.id[0] = info.nFileIndexHigh;
+		parts.id[1] = info.nFileIndexLow;
+		parts.created = info.ftCreationTime;
+	}
+#ifdef PELINKS_WINDOWS_MOBILE
+	device[0] = sizeof(device);
+	KernelIoControl(IOCTL_HAL_GET_DEVICEID, NULL, 0, device, sizeof(device), &returned);
+#else
+	/* The CE 2.0 ROM has no unique ID, only the maker and model. */
+	SystemParametersInfo(SPI_GETOEMINFO, sizeof(device) / sizeof(WCHAR), device, 0);
+#endif
+	memcpy(data, label, sizeof(label));
+	memcpy(data + sizeof(label), &parts, sizeof(parts));
+	memset(data + start, 0, CE_TLS_PERSONAL_SIZE - start);
+	for (index = 0; index < sizeof(device); ++index)
+		data[start + index % (CE_TLS_PERSONAL_SIZE - start)] ^= ((unsigned char *)device)[index];
 }
 
 int ce_tls_replace_seed(void *file, const unsigned char seed[CE_TLS_SEED_SIZE])

@@ -2029,6 +2029,11 @@ html_special_form_control(struct part *part, struct el_form_control **fcp)
 		 * control. Generate a dummy form for those Flying
 		 * Dutchmans. */
 		form = init_form();
+		if (!form) {
+			done_form_control(*fcp);
+			mem_free_set(fcp, NULL);
+			return;
+		}
 		form->form_num = 0;
 		add_to_list(part->document->forms, form);
 	}

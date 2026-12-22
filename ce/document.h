@@ -26,7 +26,9 @@ const char *ce_page_title(const struct ce_page *page);
 const struct screen_char *ce_page_row(const struct ce_page *page, int row, unsigned int *length);
 int ce_page_has_form_edits(const struct ce_page *page);
 int ce_page_height(const struct ce_page *page);
+/* The row of the address's anchor, 0 without one and -1 if the page has no such anchor. */
 int ce_page_fragment(const struct ce_page *page);
+int ce_page_set_fragment(struct ce_page *page, char *url);
 int ce_page_link_count(const struct ce_page *page);
 int ce_page_link_bounds(const struct ce_page *page, int link, struct el_box *bounds);
 int ce_page_link_row(const struct ce_page *page, int link);

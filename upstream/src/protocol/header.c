@@ -8,6 +8,7 @@
 
 #include "elinks.h"
 
+#include "intl/charsets.h"
 #include "protocol/header.h"
 #include "util/conv.h"
 #include "util/error.h"
@@ -193,7 +194,7 @@ parse_header(char *head, const char *item, char **ptr)
 		/* Find the end of line/string.
 		 * We fail on control chars and DEL char. */
 		end = pos;
-		while (*end != ASCII_DEL && (*end > ' ' || LWS(*end))) end++;
+		while (*end != ASCII_DEL && ((unsigned char)*end > ' ' || LWS(*end))) end++;
 		if (!*end) break; /* No end of line, nothing left to parse. */
 
 		/* Ignore line if we encountered an unexpected char. */
@@ -218,11 +219,37 @@ parse_header(char *head, const char *item, char **ptr)
 	return NULL;
 }
 
+/* Finds the end of a quoted string. Returns NULL without a closing quote. */
+static char *
+end_of_quotes(char *p)
+{
+	for (++p; *p && *p != '"'; ++p)
+		if (*p == '\\' && p[1]) ++p;
+
+	return *p ? p : NULL;
+}
+
+/* Finds the next ';' outside double quotes. */
+static char *
+next_param(char *p)
+{
+	for (; *p && *p != ';'; ++p) {
+		if (*p == '"') {
+			char *end = end_of_quotes(p);
+
+			if (end) p = end;
+		}
+	}
+
+	return *p ? p : NULL;
+}
+
 /* Extract the value of name part of the value of attribute content.
  * Ie. @name = "charset" and @str = "text/html; charset=iso-8859-1"
  * will store in *@ret an allocated string containing "iso-8859-1".
  * It supposes that separator is ';' and ignore first element in the
  * list. (ie. '1' is ignored in "1; URL=xxx")
+ * Enclosing quotes are dropped from the value.
  * The return value is one of:
  *
  * - HEADER_PARAM_FOUND: the parameter was found, copied, and stored in *@ret.
@@ -251,17 +278,19 @@ parse_header_param(char *str, const char *name, char **ret, int content_disposit
 
 	if (!content_disposition) {
 a:
-		p = strchr(p, ';');
+		p = next_param(p);
 		if (!p) return HEADER_PARAM_NOT_FOUND;
 	}
-	while (*p && (*p == ';' || *p <= ' ')) p++;
+	while (*p && (*p == ';' || (unsigned char)*p <= ' ')) p++;
 
 	if (strlen(p) < namelen) return HEADER_PARAM_NOT_FOUND;
 	if (c_strncasecmp(p, name, namelen)) goto a;
+	/* "filename" is a different parameter from "filename*". */
+	if ((unsigned char)p[namelen] > ' ' && p[namelen] != '=' && p[namelen] != ';') goto a;
 
 	p += namelen;
 
-	while (*p && (*p <= ' ' || *p == '=')) p++;
+	while (*p && ((unsigned char)*p <= ' ' || *p == '=')) p++;
 	if (!*p) {
 		if (ret) {
 			*ret = stracpy("");
@@ -271,7 +300,29 @@ a:
 		return HEADER_PARAM_FOUND;
 	}
 
-	while ((p[plen] > ' ' || LWS(p[plen])) && p[plen] != ';') plen++;
+	if (*p == '"') {
+		char *end = end_of_quotes(p);
+
+		p++;
+		if (end) {
+			if (ret) {
+				char *out;
+
+				*ret = memacpy(p, end - p);
+				if (!*ret)
+					return HEADER_PARAM_OUT_OF_MEMORY;
+				/* Other backslashes stay, for unescaped Windows paths. */
+				for (out = *ret; p < end; p++) {
+					if (*p == '\\' && (p[1] == '"' || p[1] == '\\')) p++;
+					*out++ = *p;
+				}
+				*out = '\0';
+			}
+			return HEADER_PARAM_FOUND;
+		}
+	}
+
+	while (((unsigned char)p[plen] > ' ' || LWS(p[plen])) && p[plen] != ';') plen++;
 
 	/* Trim ending spaces */
 	while (plen > 0 && LWS(p[plen - 1])) plen--;
@@ -296,6 +347,73 @@ a:
 			return HEADER_PARAM_OUT_OF_MEMORY;
 	}
 	return HEADER_PARAM_FOUND;
+}
+
+/* Decodes the charset'language'percent-encoded form of RFC 8187 to UTF-8.
+ * Returns NULL if the value is malformed or its charset is not supported. */
+static char *
+decode_extended_value(const char *value)
+{
+	struct string name;
+	const char *text;
+	char *check;
+	int latin1;
+
+	if (!c_strncasecmp(value, "UTF-8'", 6)) latin1 = 0;
+	else if (!c_strncasecmp(value, "ISO-8859-1'", 11)) latin1 = 1;
+	else return NULL;
+
+	text = strchr(strchr(value, '\'') + 1, '\'');
+	if (!text || !init_string(&name)) return NULL;
+
+	while (*++text) {
+		unsigned char byte = *text;
+
+		if (byte == '%') {
+			int high = unhx(text[1]);
+			int low = high < 0 ? -1 : unhx(text[2]);
+
+			if (low < 0) goto failed;
+			byte = (high << 4) | low;
+			text += 2;
+		}
+		if (byte < ' ' || byte == ASCII_DEL) goto failed;
+		if (latin1 && byte >= 0x80) {
+			if (!add_to_string(&name, encode_utf8(byte))) goto failed;
+		} else if (!add_char_to_string(&name, byte)) {
+			goto failed;
+		}
+	}
+
+	for (check = name.source; *check; ) {
+		unicode_val_T value = utf8_to_unicode(&check, name.source + name.length);
+
+		if (value == UCS_NO_CHAR || value == UCS_REPLACEMENT_CHARACTER) goto failed;
+	}
+
+	if (name.length) return name.source;
+
+failed:
+	done_string(&name);
+	return NULL;
+}
+
+/* Returns the file name in a Content-Disposition value, or NULL. The
+ * caller must mem_free() it. A usable "filename*" takes priority. */
+char *
+parse_header_filename(char *disposition)
+{
+	char *value, *name = NULL;
+
+	parse_header_param(disposition, "filename*", &value, 1);
+	if (value) {
+		name = decode_extended_value(value);
+		mem_free(value);
+	}
+	if (!name)
+		parse_header_param(disposition, "filename", &name, 1);
+
+	return name;
 }
 
 /* Parse string param="value", return value as new string or NULL if any

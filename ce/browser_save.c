@@ -189,11 +189,25 @@ int ce_download_finish(struct ce_download *download)
 	success = FlushFileBuffers(download->file);
 	CloseHandle(download->file);
 	download->file = NULL;
-	if (success)
-		success = replace(download);
-	if (!success)
+	if (!success) {
 		DeleteFile(download->temporary);
-	return success;
+		return 0;
+	}
+	return replace(download) ? 1 : CE_DOWNLOAD_KEPT;
+}
+
+void ce_download_show_kept(HWND owner, const struct ce_download *download)
+{
+	WCHAR message[MAX_PATH + 64];
+	const WCHAR *name = download->temporary;
+	const WCHAR *scan;
+
+	for (scan = name; *scan; ++scan)
+		if (*scan == L'\\')
+			name = scan + 1;
+	wsprintf(message, L"The download could not be renamed. It was saved as %s.", name);
+	MessageBox(owner, message, L"pElinks", MB_OK | MB_ICONEXCLAMATION);
+	SetFocus(owner);
 }
 
 void ce_download_cancel(struct ce_download *download)
@@ -205,24 +219,37 @@ void ce_download_cancel(struct ce_download *download)
 	}
 }
 
-int ce_browser_save_named(HWND owner, const WCHAR *title, const WCHAR *filter,
-			  const char *name, const void *content, DWORD length)
+static int save_content(HWND owner, const WCHAR *title, const WCHAR *filter, const char *name,
+			const char *content, DWORD length, const char *tag, DWORD offset)
 {
 	struct ce_download download = { 0 };
 	int opened = open_destination(&download, owner, title, filter, name);
+	int finished;
 
 	if (opened <= 0)
 		return opened;
-	if (!ce_download_write(&download, content, length)) {
+	if (!ce_download_write(&download, content, offset) ||
+	    !ce_download_write(&download, tag, strlen(tag)) ||
+	    !ce_download_write(&download, content + offset, length - offset)) {
 		ce_download_cancel(&download);
 		return -1;
 	}
-	return ce_download_finish(&download) ? 1 : -1;
+	finished = ce_download_finish(&download);
+	if (finished == CE_DOWNLOAD_KEPT)
+		ce_download_show_kept(owner, &download);
+	return finished ? 1 : -1;
 }
 
-int ce_browser_save(HWND owner, const char *name, const void *content, DWORD length)
+int ce_browser_save_named(HWND owner, const WCHAR *title, const WCHAR *filter,
+			  const char *name, const void *content, DWORD length)
 {
-	return ce_browser_save_named(owner, L"Save Download", all_files, name, content, length);
+	return save_content(owner, title, filter, name, content, length, "", 0);
+}
+
+int ce_browser_save(HWND owner, const char *name, const void *content, DWORD length,
+		    const char *tag, DWORD offset)
+{
+	return save_content(owner, L"Save Download", all_files, name, content, length, tag, offset);
 }
 
 int ce_browser_open_file(HWND owner, const WCHAR *title, const WCHAR *filter, WCHAR path[MAX_PATH])

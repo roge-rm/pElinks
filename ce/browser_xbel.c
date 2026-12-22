@@ -136,6 +136,14 @@ static void append_value(struct xml_value *out, unsigned long value, int entity)
 	size = encoded == &byte ? 1 : strlen(encoded);
 	if (size >= out->capacity - out->length) {
 		out->truncated = 1;
+		/* Drop the start of a character whose last bytes do not fit. */
+		if (!entity && (value & 0xc0) == 0x80) {
+			while (out->length && (out->text[out->length - 1] & 0xc0) == 0x80)
+				--out->length;
+			if (out->length && (unsigned char)out->text[out->length - 1] >= 0xc0)
+				--out->length;
+			out->text[out->length] = 0;
+		}
 		return;
 	}
 	memcpy(out->text + out->length, encoded, size);

@@ -23,11 +23,11 @@ struct state_header {
 };
 
 #define STATE_MAGIC 0x31534550UL
+#define CHECKSUM_START 2166136261UL
 
-static DWORD checksum(const void *data, size_t size, DWORD sequence)
+static DWORD add_checksum(DWORD hash, const void *data, size_t size)
 {
 	const unsigned char *bytes = data;
-	DWORD hash = 2166136261UL ^ sequence;
 
 	while (size--) {
 		hash ^= *bytes++;
@@ -36,23 +36,39 @@ static DWORD checksum(const void *data, size_t size, DWORD sequence)
 	return hash;
 }
 
-static int read_slot(enum ce_state_file kind, int slot, void *data, size_t size,
-		     struct state_header *header)
+/* Checks a slot and leaves the file at the start of its data. */
+static HANDLE open_slot(enum ce_state_file kind, int slot, struct state_header *header, DWORD *size)
 {
-	DWORD count;
-	int success;
+	unsigned char block[256];
+	DWORD count, left, hash;
 	HANDLE file = CreateFile(names[kind][slot], GENERIC_READ, FILE_SHARE_READ, NULL,
 				 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 
 	if (file == INVALID_HANDLE_VALUE)
-		return 0;
-	success = GetFileSize(file, NULL) == sizeof(*header) + size &&
-		ReadFile(file, header, sizeof(*header), &count, NULL) &&
-		count == sizeof(*header) && header->magic == STATE_MAGIC + kind &&
-		ReadFile(file, data, size, &count, NULL) && count == size &&
-		header->checksum == checksum(data, size, header->sequence);
+		return file;
+	left = GetFileSize(file, NULL);
+	if (left == 0xffffffffUL || left < sizeof(*header) ||
+	    !ReadFile(file, header, sizeof(*header), &count, NULL) ||
+	    count != sizeof(*header) || header->magic != STATE_MAGIC + kind)
+		goto failed;
+	left -= sizeof(*header);
+	*size = left;
+	hash = CHECKSUM_START ^ header->sequence;
+	while (left) {
+		DWORD wanted = left < sizeof(block) ? left : sizeof(block);
+
+		if (!ReadFile(file, block, wanted, &count, NULL) || count != wanted)
+			goto failed;
+		hash = add_checksum(hash, block, count);
+		left -= count;
+	}
+	if (hash == header->checksum &&
+	    SetFilePointer(file, sizeof(*header), NULL, FILE_BEGIN) == sizeof(*header))
+		return file;
+
+failed:
 	CloseHandle(file);
-	return success;
+	return INVALID_HANDLE_VALUE;
 }
 
 static int slot_exists(enum ce_state_file kind, int slot)
@@ -65,42 +81,91 @@ static int slot_exists(enum ce_state_file kind, int slot)
 	return error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
 }
 
-static int latest(enum ce_state_file kind, void *first, void *second, size_t size,
-		  DWORD *sequence)
-{
-	struct state_header a, b;
-	int has_first = read_slot(kind, 0, first, size, &a);
-	int has_second = read_slot(kind, 1, second, size, &b);
+struct slots {
+	int good[2];
+	int damaged;
+	int latest;
+	DWORD sequence;
+	DWORD size;
+};
 
-	*sequence = 0;
-	/* An unreadable trust slot may contain a newer pin. */
-	if (kind == CE_STATE_GEMINI && ((!has_first && slot_exists(kind, 0)) ||
-				      (!has_second && slot_exists(kind, 1))))
-		return -1;
-	if (has_second && (!has_first || (LONG)(b.sequence - a.sequence) > 0)) {
-		*sequence = b.sequence;
-		return 1;
+/* A nonzero size skips slots that hold a different amount of data. */
+static void inspect(enum ce_state_file kind, size_t wanted, struct slots *slots)
+{
+	struct state_header header;
+	DWORD size;
+	int slot;
+
+	slots->damaged = 0;
+	slots->latest = -1;
+	slots->sequence = slots->size = 0;
+	for (slot = 0; slot < 2; ++slot) {
+		HANDLE file = open_slot(kind, slot, &header, &size);
+
+		slots->good[slot] = file != INVALID_HANDLE_VALUE;
+		if (file != INVALID_HANDLE_VALUE)
+			CloseHandle(file);
+		if (slots->good[slot] && wanted && size != wanted)
+			slots->good[slot] = 0;
+		if (!slots->good[slot]) {
+			slots->damaged |= slot_exists(kind, slot);
+		} else if (slots->latest < 0 || (LONG)(header.sequence - slots->sequence) > 0) {
+			slots->latest = slot;
+			slots->sequence = header.sequence;
+			slots->size = size;
+		}
 	}
-	if (has_first) {
-		*sequence = a.sequence;
+}
+
+static int read_slot(enum ce_state_file kind, int slot, void *data, DWORD size)
+{
+	struct state_header header;
+	DWORD stored, count;
+	int success;
+	HANDLE file = open_slot(kind, slot, &header, &stored);
+
+	if (file == INVALID_HANDLE_VALUE)
 		return 0;
-	}
-	return -1;
+	success = stored == size && ReadFile(file, data, size, &count, NULL) && count == size;
+	CloseHandle(file);
+	return success;
 }
 
 int ce_state_read(enum ce_state_file kind, void *data, size_t size)
 {
-	void *scratch = malloc(size * 2);
-	DWORD sequence;
-	int slot;
+	struct slots slots;
+	void *copy;
+	int success;
 
-	if (!scratch)
+	inspect(kind, size, &slots);
+	/* An unreadable trust slot may contain a newer pin. */
+	if (slots.latest < 0 || (kind == CE_STATE_GEMINI && slots.damaged))
 		return 0;
-	slot = latest(kind, scratch, (char *)scratch + size, size, &sequence);
-	if (slot >= 0)
-		memcpy(data, (char *)scratch + slot * size, size);
-	free(scratch);
-	return slot >= 0;
+	copy = malloc(size);
+	if (!copy)
+		return 0;
+	success = read_slot(kind, slots.latest, copy, size);
+	if (success)
+		memcpy(data, copy, size);
+	free(copy);
+	return success;
+}
+
+void *ce_state_load(enum ce_state_file kind, size_t limit, size_t *size)
+{
+	struct slots slots;
+	void *data;
+
+	inspect(kind, 0, &slots);
+	if (slots.latest < 0 || !slots.size || slots.size > limit)
+		return NULL;
+	data = malloc(slots.size);
+	if (data && !read_slot(kind, slots.latest, data, slots.size)) {
+		free(data);
+		data = NULL;
+	}
+	*size = slots.size;
+	return data;
 }
 
 int ce_state_exists(enum ce_state_file kind)
@@ -108,18 +173,41 @@ int ce_state_exists(enum ce_state_file kind)
 	return slot_exists(kind, 0) || slot_exists(kind, 1);
 }
 
+int ce_state_damaged(enum ce_state_file kind, size_t size)
+{
+	struct slots slots;
+
+	inspect(kind, size, &slots);
+	if (!slots.damaged)
+		return 0;
+	return slots.latest < 0 ? CE_STATE_LOST : CE_STATE_OLDER_COPY;
+}
+
+int ce_state_recover(enum ce_state_file kind, size_t size)
+{
+	struct slots slots;
+	int slot, success = 1;
+
+	inspect(kind, size, &slots);
+	for (slot = 0; slot < 2; ++slot) {
+		if (!slots.good[slot] && slot_exists(kind, slot) && !DeleteFile(names[kind][slot]))
+			success = 0;
+	}
+	return success;
+}
+
 int ce_state_write(enum ce_state_file kind, const void *data, size_t size)
 {
-	void *scratch = malloc(size * 2);
-	DWORD count, sequence;
+	DWORD count;
+	struct slots slots;
 	struct state_header header;
 	HANDLE file;
 	int slot, success;
 
-	if (!scratch)
+	inspect(kind, 0, &slots);
+	if (kind == CE_STATE_GEMINI && slots.damaged)
 		return 0;
-	slot = latest(kind, scratch, (char *)scratch + size, size, &sequence) == 0;
-	free(scratch);
+	slot = slots.latest == 0;
 	if (!CreateDirectory(directory, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
 		return 0;
 	file = CreateFile(names[kind][slot], GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
@@ -127,12 +215,15 @@ int ce_state_write(enum ce_state_file kind, const void *data, size_t size)
 	if (file == INVALID_HANDLE_VALUE)
 		return 0;
 	header.magic = STATE_MAGIC + kind;
-	header.sequence = sequence + 1;
-	header.checksum = checksum(data, size, header.sequence);
+	header.sequence = slots.sequence + 1;
+	header.checksum = add_checksum(CHECKSUM_START ^ header.sequence, data, size);
 	success = WriteFile(file, &header, sizeof(header), &count, NULL) &&
 		count == sizeof(header) && WriteFile(file, data, size, &count, NULL) &&
 		count == size && FlushFileBuffers(file);
 	CloseHandle(file);
+	/* The other slot still holds the last good copy. */
+	if (!success)
+		DeleteFile(names[kind][slot]);
 	return success;
 }
 

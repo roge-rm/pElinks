@@ -608,14 +608,7 @@ static void convert_response(struct ce_alternate_request *request, int gemtext)
 			return;
 		}
 		if (name) {
-			size_t size = strlen(name);
-
-			if (size >= 2 && *name == '"' && name[size - 1] == '"') {
-				name[size - 1] = 0;
-				charset = get_cp_index(name + 1);
-			} else {
-				charset = get_cp_index(name);
-			}
+			charset = get_cp_index(name);
 			free(name);
 			if (charset < 0) {
 				fail(request, CE_HTTP_UNSUPPORTED_ENCODING);
@@ -780,6 +773,15 @@ static void gemini_header(struct ce_alternate_request *request, unsigned long no
 	}
 }
 
+/* Gemini gives no length, so only text is kept when the end is in doubt. */
+static int accept_cut_off(const struct ce_alternate_request *request)
+{
+	const char *type = request->status_line + 3;
+
+	return request->gemini_status / 10 == 2 && request->body.length &&
+		(type_is(type, "text/gemini") || type_is(type, "text/plain"));
+}
+
 static void read_response(struct ce_alternate_request *request, unsigned long now)
 {
 	char buffer[2048];
@@ -794,8 +796,13 @@ static void read_response(struct ce_alternate_request *request, unsigned long no
 	}
 	if (size == CE_HTTP_AGAIN)
 		return;
+	if (size == CE_HTTP_CUT_OFF && accept_cut_off(request)) {
+		request->response.incomplete = 1;
+		finish_response(request);
+		return;
+	}
 	if (size < 0) {
-		fail(request, CE_HTTP_IO_ERROR);
+		fail(request, size == CE_HTTP_CUT_OFF ? CE_HTTP_TLS_ERROR : CE_HTTP_IO_ERROR);
 		return;
 	}
 	if (!size) {
@@ -850,6 +857,12 @@ void ce_alternate_set_private(struct ce_alternate_request *request)
 	request->private_input = 1;
 }
 
+void ce_alternate_retry(struct ce_alternate_request *request, unsigned long now)
+{
+	request->error = CE_HTTP_OK;
+	start_url(request, struri(request->uri), now);
+}
+
 enum ce_http_stage ce_alternate_step(struct ce_alternate_request *request, unsigned long now)
 {
 	enum ce_net_state state;
@@ -902,6 +915,11 @@ enum ce_http_stage ce_alternate_step(struct ce_alternate_request *request, unsig
 		break;
 	}
 	return request->stage;
+}
+
+void ce_alternate_resumed(struct ce_alternate_request *request, unsigned long now)
+{
+	request->activity = now;
 }
 
 enum ce_http_error ce_alternate_error(const struct ce_alternate_request *request, int *native_error)

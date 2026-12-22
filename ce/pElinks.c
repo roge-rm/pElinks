@@ -13,14 +13,18 @@
 #include "terminal/draw.h"
 #include "util/string.h"
 
+#include "browser_charset.h"
 #include "browser_cookie.h"
 #include "browser_dialog.h"
 #include "browser_find.h"
 #include "browser_form.h"
 #include "browser_history.h"
+#include "browser_instance.h"
 #include "browser_state.h"
 #include "browser_styles.h"
+#include "browser_text.h"
 #include "browser_toolbar.h"
+#include "browser_window.h"
 #include "browser_memory.h"
 #include "browser_save.h"
 #include "browser_xbel.h"
@@ -28,7 +32,9 @@
 #include "util/box.h"
 
 #include "document.h"
+#include "gemini_pins.h"
 #include "http.h"
+#include "http_wire.h"
 #include "image_bitmap.h"
 #include "image_decode.h"
 #include "net.h"
@@ -38,61 +44,14 @@
 
 #include "utf.h"
 
-#define URL_CAPACITY CE_LIBRARY_URL_SIZE
 #define APP_NAME L"pElinks"
-#define PAGE_LIMIT (128UL * 1024)
-#ifdef PELINKS_WINDOWS_MOBILE
-#define TOOLBAR_HEIGHT 28
-#else
-#define TOOLBAR_HEIGHT 24
-#endif
+/* A saved page also carries its charset. */
+#define PAGE_LIMIT (CE_HTTP_MAX_BODY + CE_CHARSET_TAG_SIZE)
 #define NAV_HEIGHT TOOLBAR_HEIGHT
 #define ADDRESS_CAPACITY (URL_CAPACITY - 1)
-#define ACTIVITY_TIMER 1
 #define WAKE_GAP 35000UL
-#define DIAL_TIMEOUT 60000UL
-#define COMMAND_GO 101
-#define COMMAND_CONNECT 102
-#define COMMAND_DISCONNECT 103
-#define COMMAND_FILE 104
-#define COMMAND_BROWSE 105
-#define COMMAND_BACK 106
-#define COMMAND_FORWARD 107
-#define COMMAND_BOOKMARKS 108
-#define COMMAND_ADD_BOOKMARK 109
-#define COMMAND_HISTORY 110
-#define COMMAND_FIND 111
-#define COMMAND_SAVE 112
-#define COMMAND_RECONNECT 113
-#define COMMAND_IMAGES 114
-#define CONTROL_FORM_EDIT 115
-#define COMMAND_CLOSE 116
-#define CONTROL_ADDRESS 117
-#define COMMAND_ADDRESS 118
-#define COMMAND_PROXY 119
-#define COMMAND_SAVE_HISTORY 120
-#define COMMAND_KEEP_COOKIES 121
-#define COMMAND_CLEAR_HISTORY 122
-#define COMMAND_CLEAR_COOKIES 123
-#define COMMAND_TAB_NEW 124
-#define COMMAND_TAB_SWITCH 125
-#define COMMAND_TAB_CLOSE 126
-#define COMMAND_CSS 127
-#define COMMAND_EXTERNAL_CSS 128
-#define COMMAND_IMPORT_BOOKMARKS 129
-#define COMMAND_EXPORT_BOOKMARKS 130
-#define COMMAND_CLEAR_GEMINI 131
-#define COMMAND_STOP 132
-#define COMMAND_OPEN_LOCAL 133
-#ifdef PELINKS_WINDOWS_MOBILE
-#define COMMAND_TOOLBAR_TOP 134
-#define COMMAND_TOOLBAR_BOTTOM 135
-#define COMMAND_TOOLBAR_ONE_ROW 136
-#define COMMAND_TOOLBAR_TWO_ROWS 137
-#define TOOLBAR_BOTTOM 1
-#define TOOLBAR_TWO_ROWS 2
-#endif
-#define COMMAND_PROFILE 200
+#define FINISH_MODAL (WM_APP + 5)
+#define OPEN_LAUNCH (WM_APP + 6)
 #define TAB_LIMIT 3
 #ifdef PELINKS_WINDOWS_MOBILE
 #define TOOLBAR_BUTTON_WIDTH 28
@@ -109,43 +68,41 @@
 #define FINISH_FORM_EDIT (WM_APP + 1)
 #define FINISH_ADDRESS_EDIT (WM_APP + 2)
 #endif
-#define FORM_TEXT_LIMIT 341
 #define TEXT_RUN_LIMIT 64
 
-enum navigation {
-	NAV_RELAYOUT = -2,
-	NAV_OPEN = -1
-};
-
-static struct ce_page *page;
+struct ce_page *page;
 static int show_images;
 static int page_images_enabled;
-static int next_image;
+int next_image;
 static HBITMAP image_bitmaps[CE_PAGE_IMAGE_LIMIT];
 static struct ce_http_request *image_request;
-static struct ce_stylesheets *stylesheets;
-static int stylesheets_changed;
+struct ce_stylesheets *stylesheets;
+int stylesheets_changed;
 static unsigned int style_revision;
 static unsigned int page_style_revision;
-static struct ce_location current;
+struct ce_location current;
 static struct ce_history history;
+/* The history entries that are places in the page on screen. */
+static int page_history_first;
+static int page_history_last;
 static struct ce_history recent_history;
-static struct ce_library *library;
+struct ce_library *library;
 static struct ce_cookie_jar *cookies;
-static HINSTANCE browser_instance;
+HINSTANCE browser_instance;
 static WCHAR search_text[129];
 static struct ce_match search_match;
 static int has_match;
+/* Above zero while a dialog or a message box is open. Nothing may replace the page then. */
 static int page_modal_depth;
 static int deferred_relayout;
 static int deferred_memory_release;
 static int deferred_close;
 static int columns = 72;
-static int rows = 16;
-static int cell_width = 8;
-static int cell_height = 12;
+int rows = 16;
+int cell_width = 8;
+int cell_height = 12;
 static int fixed_pitch;
-static HFONT font;
+HFONT font;
 static WCHAR header_title[128] = APP_NAME;
 static int header_title_length = sizeof(APP_NAME) / sizeof(WCHAR) - 1;
 static HWND address_entry;
@@ -154,16 +111,14 @@ static HWND address_button;
 static HWND page_scroll;
 static int page_scroll_visible;
 static int address_editing;
+/* Kept until it opens, so that a failed address can be corrected. */
+static WCHAR typed_address[ADDRESS_CAPACITY + 1];
+/* From a second copy of pElinks, waiting to be opened. */
+static WCHAR launch_address[ADDRESS_CAPACITY + 1];
 #ifdef PELINKS_WINDOWS_MOBILE
-static unsigned int toolbar_settings;
+unsigned int toolbar_settings;
 #endif
-static struct toolbar_button {
-	unsigned int command;
-	enum ce_toolbar_icon icon;
-	const WCHAR *name;
-	HWND window;
-	int enabled;
-} toolbar_buttons[] = {
+static struct toolbar_button toolbar_buttons[] = {
 #ifndef PELINKS_WINDOWS_MOBILE
 	{ COMMAND_ADDRESS, CE_TOOLBAR_ADDRESS, L"Address" },
 #endif
@@ -178,9 +133,6 @@ static struct toolbar_button {
 	{ COMMAND_BROWSE, CE_TOOLBAR_BROWSE, L"Browse" },
 	{ COMMAND_CLOSE, CE_TOOLBAR_CLOSE, L"Close" }
 };
-static HWND form_entry;
-static int form_entry_link;
-static int form_entry_busy;
 static struct ce_http_request *pending_request;
 static struct ce_http_request *displayed_request;
 static struct ce_alternate_request *alternate_pending;
@@ -193,11 +145,8 @@ static enum ce_http_stage last_stage;
 static DWORD securing_started;
 static DWORD securing_seconds;
 static unsigned long last_received;
-static unsigned long last_activity_tick;
-static time_t last_activity_time;
-static struct ce_ras_link dial_link;
-static RASENTRYNAME *network_profiles;
-static DWORD network_profile_count;
+unsigned long last_activity_tick;
+time_t last_activity_time;
 
 static struct {
 	unsigned int save_history;
@@ -214,6 +163,8 @@ struct browser_tab {
 	struct ce_stylesheets *stylesheets;
 	struct ce_location location;
 	struct ce_history history;
+	int page_history_first;
+	int page_history_last;
 	HBITMAP bitmaps[CE_PAGE_IMAGE_LIMIT];
 	int next_image;
 	int page_images_enabled;
@@ -236,9 +187,47 @@ void elinks_internal(const char *format, ...)
 	OutputDebugString(L"pElinks: internal ELinks error\r\n");
 }
 
-static void show_message(HWND window, const wchar_t *message)
+int loading_page(void)
 {
-	MessageBox(window, message, APP_NAME, MB_OK | MB_ICONEXCLAMATION);
+	return pending_request || alternate_pending;
+}
+
+/* Work put off while a dialog was open is done from the message loop, as the
+ * code that opened the dialog may still use the page. */
+void end_page_action(HWND window)
+{
+	if (--page_modal_depth == 0 && (deferred_close || deferred_relayout || deferred_memory_release ||
+					*launch_address))
+		PostMessage(window, FINISH_MODAL, 0, 0);
+}
+
+/* Time spent in a dialog isn't a gap in the load. */
+static void resume_loading(void)
+{
+	if (!loading_page())
+		return;
+	last_activity_tick = GetTickCount();
+	last_activity_time = time(NULL);
+	if (pending_request)
+		ce_http_resumed(pending_request, last_activity_tick);
+	if (alternate_pending)
+		ce_alternate_resumed(alternate_pending, last_activity_tick);
+}
+
+int message_box(HWND window, const WCHAR *message, UINT flags)
+{
+	int answer;
+
+	++page_modal_depth;
+	answer = MessageBox(window, message, APP_NAME, flags);
+	resume_loading();
+	end_page_action(window);
+	return answer;
+}
+
+void show_message(HWND window, const WCHAR *message)
+{
+	message_box(window, message, MB_OK | MB_ICONEXCLAMATION);
 	SetFocus(window);
 }
 
@@ -248,11 +237,6 @@ static void clear_private(void *data, size_t size)
 
 	while (size--)
 		*bytes++ = 0;
-}
-
-static int loading_page(void)
-{
-	return pending_request || alternate_pending;
 }
 
 static const struct ce_http_response *displayed_response(void)
@@ -268,81 +252,6 @@ static void clear_displayed_response(void)
 	displayed_request = NULL;
 	ce_alternate_close(alternate_displayed);
 	alternate_displayed = NULL;
-}
-
-static int hex_digit(int value)
-{
-	if (value >= '0' && value <= '9')
-		return value - '0';
-	if (value >= 'a' && value <= 'f')
-		return value - 'a' + 10;
-	if (value >= 'A' && value <= 'F')
-		return value - 'A' + 10;
-	return -1;
-}
-
-static int file_path(const char *url, WCHAR path[MAX_PATH])
-{
-	char utf8[URL_CAPACITY];
-	unsigned int offset = 0;
-
-	/* Accept only local absolute file URIs. */
-	if (strncmp(url, "file:///", 8))
-		return 0;
-	url += 7;
-	while (*url && *url != '#' && *url != '?') {
-		unsigned char value = *url++;
-
-		if (value == '%') {
-			int high = hex_digit((unsigned char)url[0]);
-			int low = high >= 0 ? hex_digit((unsigned char)url[1]) : -1;
-
-			if (low < 0)
-				return 0;
-			value = (unsigned char)((high << 4) | low);
-			url += 2;
-			if (!value)
-				return 0;
-		}
-		if (offset + 1 >= sizeof(utf8))
-			return 0;
-		utf8[offset++] = value == '/' ? '\\' : value;
-	}
-	utf8[offset] = 0;
-	return ce_utf8_to_wide(utf8, path, MAX_PATH);
-}
-
-static int file_url(const WCHAR *path, char url[URL_CAPACITY])
-{
-	static const char digits[] = "0123456789ABCDEF";
-	char utf8[MAX_PATH * 3];
-	char *out = url + 7;
-	const unsigned char *scan = (const unsigned char *)utf8;
-
-	if (*path != '\\' && *path != '/')
-		return 0;
-	if (!ce_wide_to_utf8(path, utf8, sizeof(utf8)))
-		return 0;
-	memcpy(url, "file://", 7);
-	while (*scan) {
-		unsigned char value = *scan++;
-
-		if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z') ||
-		    (value >= '0' && value <= '9') || value == '-' || value == '.' ||
-		    value == '_' || value == '~' || value == '/' || value == '\\') {
-			*out++ = value == '\\' ? '/' : value;
-		} else {
-			if (out > url + URL_CAPACITY - 4)
-				return 0;
-			*out++ = '%';
-			*out++ = digits[value >> 4];
-			*out++ = digits[value & 15];
-		}
-		if (out >= url + URL_CAPACITY)
-			return 0;
-	}
-	*out = 0;
-	return 1;
 }
 
 static char *read_file(const WCHAR *path, DWORD *length, DWORD limit)
@@ -370,7 +279,7 @@ static char *read_file(const WCHAR *path, DWORD *length, DWORD limit)
 	return source;
 }
 
-static struct toolbar_button *toolbar_button(unsigned int command)
+struct toolbar_button *toolbar_button(unsigned int command)
 {
 	unsigned int index;
 
@@ -454,18 +363,21 @@ static void show_securing_progress(HWND window, DWORD now)
 	}
 }
 
-static void set_title(HWND window)
+void set_title(HWND window)
 {
 	WCHAR title[128];
-	const char *text = page ? ce_page_title(page) : NULL;
+	char text[sizeof_array(title) * 3];
+	const char *full = page ? ce_page_title(page) : NULL;
 
-	if (text && ce_utf8_to_wide(text, title, sizeof_array(title)))
+	if (full)
+		ce_shorten_text(full, text, sizeof(text), sizeof_array(title));
+	if (full && ce_utf8_to_wide(text, title, sizeof_array(title)))
 		display_title(window, title);
 	else
 		display_title(window, APP_NAME);
 }
 
-static int scroll_limit(void)
+int scroll_limit(void)
 {
 	return page ? int_max(0, ce_page_height(page) - rows) : 0;
 }
@@ -481,7 +393,7 @@ static int address_row_y(int height)
 	return toolbar_settings & TOOLBAR_BOTTOM ? int_max(0, height - TOOLBAR_HEIGHT) : 0;
 }
 
-static void mobile_popup(HWND window, HMENU menu, unsigned int command)
+void mobile_popup(HWND window, HMENU menu, unsigned int command)
 {
 	HWND button = toolbar_button(command)->window;
 	RECT bounds;
@@ -502,7 +414,7 @@ static void mobile_popup(HWND window, HMENU menu, unsigned int command)
 }
 #endif
 
-static void page_rectangle(HWND window, RECT *rectangle)
+void page_rectangle(HWND window, RECT *rectangle)
 {
 	GetClientRect(window, rectangle);
 #ifdef PELINKS_WINDOWS_MOBILE
@@ -573,7 +485,7 @@ static void invalidate_cells(HWND window, int x, int y, int width, int height)
 		InvalidateRect(window, &rectangle, FALSE);
 }
 
-static void invalidate_link(HWND window, int link)
+void invalidate_link(HWND window, int link)
 {
 	struct el_box bounds;
 
@@ -581,54 +493,7 @@ static void invalidate_link(HWND window, int link)
 		invalidate_cells(window, bounds.x, bounds.y, bounds.width, bounds.height);
 }
 
-static int finish_form_edit(HWND window, int save)
-{
-	HWND entry = form_entry;
-	const struct el_form_control *field;
-
-	if (!entry)
-		return 1;
-	if (form_entry_busy)
-		return 0;
-	field = ce_page_form_control(page, form_entry_link);
-	if (save && field && SendMessage(entry, EM_GETMODIFY, 0, 0)) {
-		WCHAR text[FORM_TEXT_LIMIT * 2 + 1];
-		char value[FORM_TEXT_LIMIT * 3 + 1];
-
-		text[0] = 0;
-		GetWindowText(entry, text, sizeof_array(text));
-		if (field->type == FC_TEXTAREA) {
-			WCHAR *read = text, *write = text;
-
-			while (*read) {
-				if (*read == L'\r' && read[1] == L'\n')
-					++read;
-				*write++ = *read++;
-			}
-			*write = 0;
-		}
-		if (!ce_wide_to_utf8(text, value, sizeof(value)) ||
-		    !ce_page_form_set_text(page, field, value)) {
-			form_entry_busy = 1;
-			MessageBox(window, L"Could not change the form field.", APP_NAME,
-				   MB_OK | MB_ICONEXCLAMATION);
-			SetFocus(entry);
-			form_entry_busy = 0;
-			return 0;
-		}
-	}
-	form_entry = NULL;
-	if (GetFocus() == entry)
-		SetFocus(window);
-	DestroyWindow(entry);
-#ifdef PELINKS_WINDOWS_MOBILE
-	ce_mobile_keyboard(0);
-#endif
-	invalidate_link(window, form_entry_link);
-	return 1;
-}
-
-static void scroll_page(HWND window, int old_top)
+void scroll_page(HWND window, int old_top)
 {
 	RECT rectangle;
 	int delta;
@@ -648,7 +513,7 @@ static void scroll_page(HWND window, int old_top)
 		refresh_page(window);
 }
 
-static void show_address(const char *url)
+void show_address(const char *url)
 {
 	struct uri *uri;
 	WCHAR address[254];
@@ -730,7 +595,7 @@ static void edit_address(HWND window)
 
 		if (!ce_utf8_to_wide(current.url, address, sizeof_array(address)))
 			address[0] = 0;
-		SetWindowText(address_entry, address);
+		SetWindowText(address_entry, *typed_address ? typed_address : address);
 		switch_address(window, 1);
 	}
 	SetFocus(address_entry);
@@ -752,7 +617,7 @@ static void finish_address(HWND window)
 	}
 }
 
-static void stop_image_request(void)
+void stop_image_request(void)
 {
 	ce_http_close(image_request);
 	image_request = NULL;
@@ -854,7 +719,7 @@ static void step_images(HWND window, unsigned long now)
 		WCHAR path[MAX_PATH];
 		DWORD length;
 
-		if (file_path(image->url, path) && path[1] != L'\\') {
+		if (ce_file_path(image->url, path) && path[1] != L'\\') {
 			char *data = read_file(path, &length, CE_HTTP_MAX_IMAGE);
 
 			if (data) {
@@ -871,8 +736,6 @@ static void step_images(HWND window, unsigned long now)
 	++next_image;
 }
 
-static BOOL start_activity_timer(HWND window);
-
 static void note_heap(void)
 {
 	struct ce_heap_stats stats;
@@ -884,9 +747,58 @@ static void note_heap(void)
 	OutputDebugString(message);
 }
 
-#ifdef PELINKS_WINDOWS_MOBILE
-static void position_form_entry(HWND window);
-#endif
+static void record_visit(void)
+{
+	ce_history_record(&recent_history, &current);
+	if (settings.save_history)
+		ce_history_save(&recent_history);
+}
+
+/* Moves to an anchor, or back to another place in this page, and keeps the page and its forms. */
+static void move_in_page(HWND window, const char *url, int navigation)
+{
+	const struct ce_location *previous = ce_history_at(&history, navigation);
+	struct ce_location target = current;
+	int old_top = current.top;
+	int old_active = current.active;
+	int row;
+
+	if (loading_page())
+		cancel_request(window);
+	if (previous)
+		target = *previous;
+	else
+		strcpy(target.url, url);
+	row = ce_page_set_fragment(page, target.url);
+	if (!previous) {
+		target.active = -1;
+		if (row >= 0)
+			target.top = row;
+	}
+	target.top = int_max(0, int_min(target.top, scroll_limit()));
+	if (target.active >= ce_page_link_count(page))
+		target.active = -1;
+	ce_history_update(&history, &current);
+	if (previous) {
+		ce_history_visit(&history, &target, navigation);
+	} else if (strcmp(current.url, target.url)) {
+		/* A full list drops its oldest entry. */
+		if (history.selected + 1 == CE_HISTORY_LIMIT)
+			page_history_first = int_max(0, page_history_first - 1);
+		ce_history_visit(&history, &target, NAV_OPEN);
+		page_history_last = history.selected;
+	}
+	current = target;
+	typed_address[0] = 0;
+	record_visit();
+	scroll_page(window, old_top);
+	if (old_active != current.active) {
+		invalidate_link(window, old_active);
+		invalidate_link(window, current.active);
+	}
+	show_address(current.url);
+	update_toolbar();
+}
 
 static int display_page(HWND window, const char *url, char *header, char *source,
 			unsigned int length, int navigation)
@@ -897,7 +809,11 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	enum ce_render_failure failure;
 #ifdef PELINKS_WINDOWS_MOBILE
 	int edit_link = -1;
+#endif
+	int reloaded = navigation == history.selected && navigation >= page_history_first &&
+		navigation <= page_history_last && ce_same_resource(url, current.url);
 
+#ifdef PELINKS_WINDOWS_MOBILE
 	if (navigation == NAV_RELAYOUT && form_entry)
 		edit_link = form_entry_link;
 	if (edit_link < 0 && !finish_form_edit(window, 1))
@@ -976,8 +892,8 @@ static int display_page(HWND window, const char *url, char *header, char *source
 		const struct ce_location *previous = ce_history_at(&history, navigation);
 
 		current.title[0] = 0;
-		if (title && strlen(title) < sizeof(current.title))
-			strcpy(current.title, title);
+		if (title)
+			ce_shorten_text(title, current.title, sizeof(current.title), sizeof(current.title));
 		if (previous) {
 			current.top = previous->top;
 			current.active = previous->active;
@@ -989,12 +905,12 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	if (current.active >= ce_page_link_count(page))
 		current.active = -1;
 	has_match = 0;
-	if (navigation != NAV_RELAYOUT)
-		ce_history_visit(&history, &current, navigation);
 	if (navigation != NAV_RELAYOUT) {
-		ce_history_record(&recent_history, &current);
-		if (settings.save_history)
-			ce_history_save(&recent_history);
+		typed_address[0] = 0;
+		ce_history_visit(&history, &current, navigation);
+		if (!reloaded)
+			page_history_first = page_history_last = history.selected;
+		record_visit();
 	}
 	show_address(current.url);
 	set_title(window);
@@ -1004,6 +920,8 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	return 1;
 }
 
+static void open_launch(HWND window);
+
 static int open_local(HWND window, const char *url, int navigation)
 {
 	WCHAR path[MAX_PATH];
@@ -1011,13 +929,13 @@ static int open_local(HWND window, const char *url, int navigation)
 	char *source;
 	int success;
 
-	if (!file_path(url, path)) {
-		show_message(window, L"Enter a web address or open a local HTML file.");
+	if (!ce_file_path(url, path)) {
+		show_message(window, L"Invalid file path.");
 		return 0;
 	}
 	source = read_file(path, &length, PAGE_LIMIT);
 	if (!source) {
-		show_message(window, L"Could not read the HTML file. The size limit is 128 KB.");
+		show_message(window, L"Could not read the file. The size limit is 512 KB.");
 		return 0;
 	}
 	success = display_page(window, url, NULL, source, length, navigation);
@@ -1054,7 +972,7 @@ static const WCHAR *request_error(enum ce_http_error error)
 	}
 }
 
-static void cancel_request(HWND window)
+void cancel_request(HWND window)
 {
 	ce_http_close(pending_request);
 	pending_request = NULL;
@@ -1074,7 +992,7 @@ static void stop_loading(HWND window)
 	show_address(current.url);
 }
 
-static BOOL start_activity_timer(HWND window)
+BOOL start_activity_timer(HWND window)
 {
 	last_activity_tick = GetTickCount();
 	last_activity_time = time(NULL);
@@ -1130,16 +1048,16 @@ static void release_idle_memory(HWND window)
 
 static void open_url(HWND window, const char *url, int navigation);
 
-static void begin_page_action(HWND window)
+void begin_page_action(HWND window)
 {
 	++page_modal_depth;
 	if (loading_page())
 		cancel_request(window);
 }
 
-static void end_page_action(HWND window)
+static void finish_deferred(HWND window)
 {
-	if (--page_modal_depth != 0)
+	if (page_modal_depth)
 		return;
 	if (deferred_close) {
 		deferred_close = 0;
@@ -1159,6 +1077,7 @@ static void end_page_action(HWND window)
 		deferred_memory_release = 0;
 		release_idle_memory(window);
 	}
+	open_launch(window);
 }
 
 static int type_is(const char *type, const char *test)
@@ -1198,18 +1117,31 @@ static char *download_name(const char *url, char *header, char file[MAX_PATH])
 	memcpy(file, start, length);
 	file[length] = 0;
 	if (disposition)
-		parse_header_param(disposition, "filename", &suggested, 1);
+		suggested = parse_header_filename(disposition);
 	free(disposition);
 	return suggested;
 }
 
-static void save_response(HWND window, const struct ce_http_response *response)
+/* A download keeps the bytes the server sent. A page may gain a charset tag. */
+static void save_response(HWND window, const struct ce_http_response *response, int is_page)
 {
 	char file[MAX_PATH];
-	char *suggested = download_name(response->url, response->header, file);
+	char tag[CE_CHARSET_TAG_SIZE] = "";
+	char *suggested;
+	unsigned int offset = 0;
 
 	begin_page_action(window);
-	if (ce_browser_save(window, suggested ? suggested : file, response->body, response->length) < 0)
+	if (response->incomplete &&
+	    message_box(window, L"Page may be incomplete. Save it anyway?",
+			MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONEXCLAMATION) != IDOK) {
+		end_page_action(window);
+		return;
+	}
+	suggested = download_name(response->url, response->header, file);
+	if (is_page)
+		offset = ce_charset_tag(response->header, response->body, response->length, tag);
+	if (ce_browser_save(window, suggested ? suggested : file, response->body, response->length,
+			    tag, offset) < 0)
 		show_message(window, L"Could not save the download.");
 	free(suggested);
 	end_page_action(window);
@@ -1227,7 +1159,7 @@ static enum ce_http_error start_download(void *owner, const char *url, char *hea
 	suggested = download_name(url, header, file);
 	++page_modal_depth;
 	selected = ce_download_open(&download, (HWND)owner, suggested ? suggested : file);
-	--page_modal_depth;
+	end_page_action((HWND)owner);
 	download_prompted = 1;
 	free(suggested);
 	if (selected <= 0)
@@ -1248,7 +1180,7 @@ static void save_current(HWND window)
 	const struct ce_http_response *response = displayed_response();
 
 	if (response)
-		save_response(window, response);
+		save_response(window, response, 1);
 }
 
 static void authenticate(HWND window)
@@ -1301,20 +1233,33 @@ static void step_request(HWND window, unsigned long now)
 		if (settings.keep_cookies)
 			ce_cookie_save(cookies, 0);
 		if (response->streamed) {
-			if (!ce_download_finish(&download))
+			int finished = ce_download_finish(&download);
+
+			typed_address[0] = 0;
+			if (finished == CE_DOWNLOAD_KEPT) {
+				++page_modal_depth;
+				ce_download_show_kept(window, &download);
+				end_page_action(window);
+			} else if (!finished)
 				show_message(window, L"Could not save the download.");
 			ce_http_close(loaded);
 			show_address(current.url);
 			set_title(window);
 		} else if (is_download(response->header)) {
-			save_response(window, response);
+			if (response->incomplete)
+				show_message(window, L"The connection was interrupted.");
+			else
+				save_response(window, response, 0);
 			ce_http_close(loaded);
+			typed_address[0] = 0;
 			show_address(current.url);
 			set_title(window);
 		} else if (display_page(window, response->url, response->header, response->body,
 					response->length, pending_navigation)) {
 			clear_displayed_response();
 			displayed_request = loaded;
+			if (response->incomplete)
+				show_message(window, L"Page may be incomplete.");
 		} else {
 			ce_http_close(loaded);
 			set_title(window);
@@ -1359,17 +1304,6 @@ static void step_request(HWND window, unsigned long now)
 		last_stage = stage;
 		display_title(window, status[stage]);
 	}
-	if (deferred_relayout || deferred_memory_release || deferred_close) {
-		++page_modal_depth;
-		end_page_action(window);
-	}
-}
-
-static int same_resource(const char *first, const char *second)
-{
-	size_t length = strcspn(first, "#");
-
-	return length == strcspn(second, "#") && !memcmp(first, second, length);
 }
 
 static int alternative_scheme(const char *url)
@@ -1432,11 +1366,48 @@ static void answer_alternate(HWND window, struct ce_alternate_request *request, 
 
 		if (redirect && (!c_strncasecmp(redirect, "https://", 8) ||
 				 !c_strncasecmp(redirect, "http://", 7)) &&
-		    MessageBox(window, L"This Gemini page redirects to a web address. Open it?",
-			       APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES)
-			open_url(window, redirect, pending_navigation);
+		    message_box(window, L"This Gemini page redirects to a web address. Open it?",
+				MB_YESNO | MB_ICONQUESTION) == IDYES)
+			open_url_from(window, redirect, pending_navigation, "gemini:", NULL, 0, NULL);
 	}
 	end_page_action(window);
+}
+
+/* Asks before replacing or dropping a saved certificate. Returns 1 if the page can be tried again. */
+static int ask_gemini_trust(HWND window)
+{
+	const struct ce_pin_offer *offer = ce_pin_offered();
+	WCHAR host[254], old_host[254], text[760];
+	int accepted;
+
+	if (!offer || !ce_utf8_to_wide(offer->host, host, sizeof_array(host)) ||
+	    !ce_utf8_to_wide(offer->old_host, old_host, sizeof_array(old_host)))
+		return 0;
+	if (offer->reason == CE_PIN_DAMAGED)
+		wsprintfW(text, offer->all_lost ?
+			  L"The saved Gemini certificates could not be read. Clear them and continue?" :
+			  L"Some saved Gemini certificates could not be read. The newest one may be missing. "
+			  L"Continue with the older copy?");
+	else if (offer->reason == CE_PIN_FULL)
+		wsprintfW(text, L"The list of Gemini certificates is full. Forget the oldest, %s port %u, "
+			  L"to trust %s port %u?", old_host, offer->old_port, host, offer->port);
+	else
+		wsprintfW(text, offer->old_expired ?
+			  L"The certificate for %s port %u has changed. The saved one has expired. "
+			  L"Trust the new certificate?" :
+			  L"The certificate for %s port %u has changed before the saved one expired. "
+			  L"Someone may be intercepting the connection. Trust the new certificate?",
+			  host, offer->port);
+	accepted = message_box(window, text, MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONEXCLAMATION) == IDOK;
+	SetFocus(window);
+	if (!accepted) {
+		ce_pin_decline();
+		return 0;
+	}
+	if (ce_pin_accept())
+		return 1;
+	show_message(window, L"Could not save Gemini trust settings.");
+	return 0;
 }
 
 static void step_alternate(HWND window, unsigned long now)
@@ -1464,11 +1435,14 @@ static void step_alternate(HWND window, unsigned long now)
 			address = safe_url;
 		}
 		if (is_download(response->header)) {
-			save_response(window, response);
+			save_response(window, response, 0);
+			typed_address[0] = 0;
 		} else if (display_page(window, address, response->header, response->body,
 					response->length, pending_navigation)) {
 			clear_displayed_response();
 			alternate_displayed = request;
+			if (response->incomplete)
+				show_message(window, L"Page may be incomplete.");
 			return;
 		}
 		ce_alternate_close(request);
@@ -1486,6 +1460,22 @@ static void step_alternate(HWND window, unsigned long now)
 		const WCHAR *display = request_error(error);
 		WCHAR text[250];
 
+		if (error == CE_HTTP_TLS_ERROR && ce_pin_offered()) {
+			int retry;
+
+			++page_modal_depth;
+			retry = ask_gemini_trust(window);
+			last_activity_tick = GetTickCount();
+			last_activity_time = time(NULL);
+			if (retry && alternate_pending == request && !deferred_close) {
+				last_stage = CE_HTTP_FAILED;
+				ce_alternate_retry(request, last_activity_tick);
+			} else if (alternate_pending == request) {
+				cancel_request(window);
+			}
+			end_page_action(window);
+			return;
+		}
 		if (error == CE_HTTP_TLS_ERROR)
 			message = ce_gemini_tls_error_text(detail);
 		if (message && ce_utf8_to_wide(message, text, sizeof_array(text)))
@@ -1505,18 +1495,35 @@ static void step_alternate(HWND window, unsigned long now)
 	}
 }
 
-static void open_url_body(HWND window, const char *url, int navigation, const char *body,
-			  unsigned int body_length, const char *content_type)
+/* The origin is the page that sent the user here, or NULL for an address the user chose. */
+void open_url_from(HWND window, const char *url, int navigation, const char *origin,
+		   const char *body, unsigned int body_length, const char *content_type)
 {
 	if (!finish_form_edit(window, 1))
 		return;
+	if (!ce_url_supported(url)) {
+		show_message(window, L"pElinks can't open this type of address.");
+		return;
+	}
+	if (body && c_strncasecmp(url, "http://", 7) && c_strncasecmp(url, "https://", 8)) {
+		show_message(window, L"Forms can submit to web addresses only.");
+		return;
+	}
+	if (strlen(url) >= URL_CAPACITY) {
+		show_message(window, L"The address is too long.");
+		return;
+	}
+	if (page && !body && ce_history_in_page(current.url, url, navigation, history.selected,
+						page_history_first, page_history_last)) {
+		move_in_page(window, url, navigation);
+		return;
+	}
 	if (navigation != NAV_RELAYOUT) {
 		stop_image_request();
 		ce_stylesheets_cancel(stylesheets);
 		cancel_request(window);
 	}
-	if (!body && displayed_response() && same_resource(current.url, url) &&
-	    (navigation == NAV_RELAYOUT || strcmp(current.url, url))) {
+	if (navigation == NAV_RELAYOUT && displayed_response()) {
 		const struct ce_http_response *response = displayed_response();
 
 		display_page(window, url, response->header, response->body,
@@ -1528,17 +1535,13 @@ static void open_url_body(HWND window, const char *url, int navigation, const ch
 
 		if (navigation == NAV_RELAYOUT)
 			return;
-		if (strlen(url) >= sizeof(stable_url)) {
-			show_message(window, L"The address is too long.");
-			return;
-		}
 		strcpy(stable_url, url);
 		pending_navigation = navigation;
 		sink.context = window;
 		sink.begin = start_download;
 		sink.write = write_download;
 		pending_request = ce_http_start_with_sink(stable_url, &ce_http_tls_backend, now,
-							 current.url, body, body_length, content_type,
+							 origin, body, body_length, content_type,
 							 &cookies, &sink);
 		if (!pending_request) {
 			show_message(window, L"Out of memory.");
@@ -1549,11 +1552,9 @@ static void open_url_body(HWND window, const char *url, int navigation, const ch
 			last_stage = CE_HTTP_FAILED;
 			step_request(window, now);
 		}
-	} else if (!body && alternative_scheme(url)) {
+	} else if (alternative_scheme(url)) {
 		if (navigation != NAV_RELAYOUT)
 			start_alternate(window, url, navigation, 0);
-	} else if (body) {
-		show_message(window, L"Forms can submit to web addresses only.");
 	} else {
 		open_local(window, url, navigation);
 	}
@@ -1561,7 +1562,7 @@ static void open_url_body(HWND window, const char *url, int navigation, const ch
 
 static void open_url(HWND window, const char *url, int navigation)
 {
-	open_url_body(window, url, navigation, NULL, 0, NULL);
+	open_url_from(window, url, navigation, NULL, NULL, 0, NULL);
 }
 
 static void choose_file(HWND window)
@@ -1569,16 +1570,21 @@ static void choose_file(HWND window)
 	OPENFILENAME choice;
 	WCHAR path[MAX_PATH];
 	char url[URL_CAPACITY];
+	int chosen;
 
 	memset(&choice, 0, sizeof(choice));
 	path[0] = 0;
 	choice.lStructSize = sizeof(choice);
 	choice.hwndOwner = window;
-	choice.lpstrFilter = L"HTML files\0*.htm;*.html\0All files\0*.*\0";
+	choice.lpstrFilter = L"Web pages\0*.htm;*.html;*.txt\0All files\0*.*\0";
 	choice.lpstrFile = path;
 	choice.nMaxFile = sizeof_array(path);
 	choice.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-	if (GetOpenFileName(&choice) && file_url(path, url))
+	++page_modal_depth;
+	chosen = GetOpenFileName(&choice);
+	resume_loading();
+	end_page_action(window);
+	if (chosen && ce_file_url(path, url))
 		open_url(window, url, NAV_OPEN);
 }
 
@@ -1620,13 +1626,14 @@ static void show_bookmarks(HWND window)
 	int index = 0;
 	unsigned int item;
 	unsigned int count;
-	int action;
+	int action = 0;
 
+	begin_page_action(window);
 	do {
 		count = ce_library_count(library);
 		if (!count) {
 			show_message(window, L"No bookmarks yet.");
-			return;
+			break;
 		}
 		for (item = 0; item < count; ++item) {
 			const char *title = ce_library_title(library, item);
@@ -1634,29 +1641,40 @@ static void show_bookmarks(HWND window)
 			entries[item] = *title ? title : ce_library_url(library, item);
 		}
 		action = ce_browser_choose(window, browser_instance, L"Bookmarks", entries, count, &index, 1);
-		if (action == 1)
-			open_url(window, ce_library_url(library, index), NAV_OPEN);
-		else if (action == 2 && !ce_library_remove(library, index)) {
+		if (action == 2 && !ce_library_remove(library, index)) {
 			show_message(window, L"Could not remove the bookmark.");
-			return;
+			break;
 		}
 	} while (action == 2 && ce_library_count(library));
+	end_page_action(window);
+	if (action == 1)
+		open_url(window, ce_library_url(library, index), NAV_OPEN);
 }
 
 static void add_bookmark(HWND window)
 {
 	WCHAR title[CE_LIBRARY_TITLE_SIZE];
+	char text[CE_LIBRARY_TITLE_SIZE * 3];
 	char label[CE_LIBRARY_TITLE_SIZE];
 
 	if (!page)
 		return;
+	if (ce_library_full(library, current.url)) {
+		show_message(window, L"The bookmark list is full. Remove one first.");
+		return;
+	}
 	title[0] = 0;
 	if (!ce_utf8_to_wide(current.title, title, sizeof_array(title)))
 		title[0] = 0;
 	begin_page_action(window);
 	if (ce_browser_text(window, browser_instance, L"Add Bookmark", title, sizeof_array(title), 0, 0)) {
-		if (!ce_wide_to_utf8(title, label, sizeof(label)) ||
-		    !ce_library_add(library, current.url, label))
+		int saved = ce_wide_to_utf8(title, text, sizeof(text));
+
+		if (saved) {
+			ce_shorten_text(text, label, sizeof(label), sizeof(label));
+			saved = ce_library_add(library, current.url, label);
+		}
+		if (!saved)
 			show_message(window, L"Could not save the bookmark.");
 	}
 	end_page_action(window);
@@ -1703,15 +1721,34 @@ static void find_text(HWND window, int again)
 	}
 }
 
+static void open_typed(HWND window, const WCHAR *address)
+{
+	char url[URL_CAPACITY];
+	unsigned int length;
+
+	while (*address == L' ')
+		++address;
+	for (length = 0; address[length] && length < ADDRESS_CAPACITY; ++length)
+		typed_address[length] = address[length];
+	while (length && typed_address[length - 1] == L' ')
+		--length;
+	typed_address[length] = 0;
+	if (!length)
+		return;
+	switch (ce_typed_url(typed_address, url)) {
+	case CE_TYPED_OK: open_url(window, url, NAV_OPEN); break;
+	case CE_TYPED_BAD_PATH: show_message(window, L"Invalid file path."); break;
+	case CE_TYPED_TOO_LONG: show_message(window, L"The address is too long."); break;
+	}
+}
+
 static void open_address(HWND window)
 {
 	WCHAR address[ADDRESS_CAPACITY + 1];
-	WCHAR *start = address;
-	char url[URL_CAPACITY];
-	int length = GetWindowText(address_entry, address, sizeof_array(address));
+	const WCHAR *start = address;
 
-	while (length > 0 && address[length - 1] == L' ')
-		address[--length] = 0;
+	address[0] = 0;
+	GetWindowText(address_entry, address, sizeof_array(address));
 	while (*start == L' ')
 		++start;
 	if (!*start) {
@@ -1719,290 +1756,47 @@ static void open_address(HWND window)
 			SetFocus(address_entry);
 		return;
 	}
-
 	SetFocus(window);
 	finish_address(window);
-	if (*start == L'\\' || *start == L'/') {
-		if (file_url(start, url))
-			open_url(window, url, NAV_OPEN);
-		else
-			show_message(window, L"Invalid file path.");
-	} else if (ce_wide_to_utf8(start, url + 7, sizeof(url) - 7)) {
-		if (strstr(url + 7, "://"))
-			open_url(window, url + 7, NAV_OPEN);
-		else {
-			memcpy(url, "http://", 7);
-			open_url(window, url, NAV_OPEN);
-		}
-	} else {
-		show_message(window, L"The address is too long.");
-	}
+	open_typed(window, start);
 }
 
-static void network_menu(HWND window)
+static void raise_window(HWND window)
 {
-	HMENU menu;
-	RASENTRYNAME *entries = NULL;
-	DWORD count = 0;
-	DWORD index;
-#ifndef PELINKS_WINDOWS_MOBILE
-	POINT point;
-#endif
-	DWORD error;
-
-	ce_ras_check(&dial_link, &error);
-	if (ce_ras_profiles(&entries, &count)) {
-		show_message(window, L"Could not read Remote Networking profiles.");
-		return;
-	}
-	if (!count && !dial_link.owned) {
-		free(entries);
-		show_message(window, L"Create a profile in Remote Networking.");
-		return;
-	}
-	menu = CreatePopupMenu();
-	if (!menu) {
-		free(entries);
-		return;
-	}
-	if (*ce_library_profile(library) && !dial_link.owned)
-		AppendMenu(menu, MF_STRING, COMMAND_RECONNECT, L"Reconnect");
-	for (index = 0; index < count; ++index)
-		AppendMenu(menu, MF_STRING, COMMAND_PROFILE + index, entries[index].szEntryName);
-	if (dial_link.owned)
-		AppendMenu(menu, MF_STRING, COMMAND_DISCONNECT, L"Disconnect");
-	free(network_profiles);
-	network_profiles = entries;
-	network_profile_count = count;
 #ifdef PELINKS_WINDOWS_MOBILE
-	mobile_popup(window, menu, toolbar_settings & TOOLBAR_TWO_ROWS ? COMMAND_CONNECT : COMMAND_BROWSE);
+	/* The second copy has already brought it to the front. */
+	(void)window;
 #else
-	point.x = 0;
-	point.y = TOOLBAR_HEIGHT - 1;
-	ClientToScreen(toolbar_button(COMMAND_CONNECT)->window, &point);
-	TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN, point.x, point.y, window, NULL);
+	HWND focus = GetFocus();
+
+	/* Showing a hidden window brings it to the front. An open dialog has to
+	 * stay where it is, as its owner can't be used without it. */
+	if (!page_modal_depth)
+		ShowWindow(window, SW_HIDE);
+	ShowWindow(window, SW_SHOW);
+	SetFocus(page_modal_depth && focus ? focus : window);
 #endif
-	DestroyMenu(menu);
-	SetFocus(window);
 }
 
-struct dial_dialog {
-	const WCHAR *profile;
-	const WCHAR *progress;
-	HWND status;
-	HWND button;
-	DWORD started;
-	time_t started_at;
-	int finished;
-	int connected;
-#ifdef PELINKS_WINDOWS_MOBILE
-	int width, height;
-#endif
-};
-
-static const WCHAR *dial_progress(RASCONNSTATE state)
+/* Opens the address from a second copy of pElinks. It waits for an open dialog. */
+static void open_launch(HWND window)
 {
-	switch (state) {
-	case RASCS_OpenPort:
-	case RASCS_PortOpened:
-		return L"Opening modem port...";
-	case RASCS_ConnectDevice:
-		return L"Dialling...";
-	case RASCS_DeviceConnected:
-	case RASCS_AllDevicesConnected:
-		return L"Negotiating the link...";
-	case RASCS_Authenticate:
-	case RASCS_AuthNotify:
-	case RASCS_AuthRetry:
-	case RASCS_ReAuthenticate:
-		return L"Signing in...";
-	case RASCS_AuthProject:
-	case RASCS_Authenticated:
-	case RASCS_Projected:
-		return L"Setting up the network...";
-	default:
-		return L"Establishing connection...";
-	}
-}
+	WCHAR address[ADDRESS_CAPACITY + 1];
 
-static void finish_dial(HWND dialog, struct dial_dialog *data, const WCHAR *message)
-{
-	KillTimer(dialog, ACTIVITY_TIMER);
-	data->finished = 1;
-	SetWindowText(data->status, message);
-	SetWindowText(data->button, L"OK");
-}
-
-static void dial_failed(HWND dialog, struct dial_dialog *data, DWORD error)
-{
-	WCHAR message[80];
-
-	wsprintfW(message, L"Could not connect (Remote Networking error %lu).", error);
-	finish_dial(dialog, data, message);
-}
-
-static BOOL CALLBACK dial_dialog_proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
-{
-	struct dial_dialog *data = (struct dial_dialog *)GetWindowLong(dialog, DWL_USER);
-
-	switch (message) {
-	case WM_INITDIALOG: {
-		RECT area;
-		DWORD error;
-
-		data = (struct dial_dialog *)lp;
-		SetWindowLong(dialog, DWL_USER, (LONG)data);
-		SetWindowText(dialog, L"Remote Networking");
-#ifdef PELINKS_WINDOWS_MOBILE
-		GetWindowRect(dialog, &area);
-		data->width = area.right - area.left;
-		data->height = area.bottom - area.top;
-		ce_mobile_fit_dialog(dialog, data->width, data->height);
-#endif
-		GetClientRect(dialog, &area);
-		data->progress = dial_progress(RASCS_OpenPort);
-		data->status = CreateWindow(L"STATIC", data->progress,
-					   WS_CHILD | WS_VISIBLE, 8, 8, area.right - 16,
-					   area.bottom - 42, dialog, NULL, browser_instance, NULL);
-		data->button = CreateWindow(L"BUTTON", L"Cancel",
-					   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-					   area.right - 65, area.bottom - 31, 57, 23,
-					   dialog, (HMENU)IDCANCEL, browser_instance, NULL);
-		if (!data->status || !data->button || !SetTimer(dialog, ACTIVITY_TIMER, 200, NULL)) {
-			EndDialog(dialog, -1);
-			return TRUE;
-		}
-		SendMessage(data->status, WM_SETFONT, (WPARAM)GetStockObject(SYSTEM_FONT), FALSE);
-		SendMessage(data->button, WM_SETFONT, (WPARAM)GetStockObject(SYSTEM_FONT), FALSE);
-		data->started = GetTickCount();
-		data->started_at = time(NULL);
-		error = ce_ras_dial(&dial_link, dialog, data->profile);
-		if (error)
-			dial_failed(dialog, data, error);
-		return TRUE;
-	}
-#ifdef PELINKS_WINDOWS_MOBILE
-	case WM_DISPLAYCHANGE:
-	case WM_SETTINGCHANGE:
-		if (data && data->status && data->button) {
-			RECT area;
-
-			ce_mobile_fit_dialog(dialog, data->width, data->height);
-			GetClientRect(dialog, &area);
-			MoveWindow(data->status, 8, 8, area.right - 16, area.bottom - 42, TRUE);
-			MoveWindow(data->button, area.right - 65, area.bottom - 31, 57, 23, TRUE);
-		}
-		return FALSE;
-#endif
-	case WM_TIMER: {
-		DWORD error;
-		enum ce_ras_state state;
-		time_t now;
-
-		if (wp != ACTIVITY_TIMER || data->finished)
-			break;
-		state = ce_ras_check(&dial_link, &error);
-		now = time(NULL);
-		if (state == CE_RAS_CONNECTED) {
-			data->connected = 1;
-			finish_dial(dialog, data, L"Connected.");
-		} else if (state != CE_RAS_DIALLING) {
-			if (error)
-				dial_failed(dialog, data, error);
-			else
-				finish_dial(dialog, data, L"Could not connect.");
-		} else if (GetTickCount() - data->started >= DIAL_TIMEOUT ||
-			   (data->started_at > 0 && now > data->started_at &&
-			    (unsigned long)(now - data->started_at) >= DIAL_TIMEOUT / 1000)) {
-			ce_ras_disconnect(&dial_link);
-			finish_dial(dialog, data, L"The dial-up connection timed out.");
-		} else {
-			const WCHAR *progress = dial_progress(dial_link.progress);
-
-			if (progress != data->progress) {
-				data->progress = progress;
-				SetWindowText(data->status, progress);
-			}
-		}
-		return TRUE;
-	}
-	case WM_COMMAND:
-		if (LOWORD(wp) != IDCANCEL && LOWORD(wp) != IDOK)
-			break;
-		/* Fall through. */
-	case WM_CLOSE:
-		if (!data->finished) {
-			DWORD error = ce_ras_disconnect(&dial_link);
-
-			if (error) {
-				SetWindowText(data->status, L"Could not cancel dialling.");
-				return TRUE;
-			}
-		}
-		KillTimer(dialog, ACTIVITY_TIMER);
-		EndDialog(dialog, IDOK);
-		return TRUE;
-	}
-	return FALSE;
-}
-
-static void dial_profile(HWND window, const WCHAR *profile)
-{
-	DWORD storage[8] = { 0 };
-	DLGTEMPLATE *layout = (DLGTEMPLATE *)storage;
-	struct dial_dialog data = { 0 };
-	DWORD error;
-	int result;
-
-	ce_ras_check(&dial_link, &error);
-	if (dial_link.owned) {
-		show_message(window, dial_link.hanging_up ? L"Disconnecting..." :
-			     L"Disconnect before dialling another profile.");
+	if (!*launch_address || page_modal_depth)
 		return;
-	}
-
-	data.profile = profile;
-	layout->style = WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER;
-	layout->cx = 180;
-	layout->cy = 52;
-	begin_page_action(window);
-	result = DialogBoxIndirectParam(browser_instance, layout, window, dial_dialog_proc, (LPARAM)&data);
-	if (result == -1) {
-		show_message(window, L"Could not open the dial-up dialog.");
-	} else if (data.connected) {
-		char name[CE_LIBRARY_PROFILE_SIZE];
-
-		if (ce_wide_to_utf8(profile, name, sizeof(name)) &&
-		    strcmp(name, ce_library_profile(library)))
-			ce_library_set_profile(library, name);
-	}
-	last_activity_tick = GetTickCount();
-	last_activity_time = time(NULL);
-	if (dial_link.hanging_up)
-		start_activity_timer(window);
-	end_page_action(window);
-	SetFocus(window);
-}
-
-static void disconnect_profile(HWND window)
-{
-	DWORD error;
-
-	cancel_request(window);
-	stop_image_request();
-	ce_stylesheets_close(stylesheets);
-	stylesheets = NULL;
-	stylesheets_changed = 0;
-	next_image = ce_page_image_count(page);
-	ce_http_disconnect_idle();
-
-	ce_ras_check(&dial_link, &error);
-	if (ce_ras_disconnect(&dial_link)) {
-		show_message(window, L"Could not disconnect.");
-	} else {
-		start_activity_timer(window);
-		set_title(window);
-	}
+	memcpy(address, launch_address, sizeof(address));
+	launch_address[0] = 0;
+	if (!finish_form_edit(window, 1))
+		return;
+	if (page && ce_page_has_form_edits(page) &&
+	    message_box(window, L"Open the new address? Changes to this form will be lost.",
+			MB_YESNO | MB_ICONQUESTION) != IDYES)
+		return;
+	if (deferred_close)
+		return;
+	finish_address(window);
+	open_typed(window, address);
 }
 
 static void activity_tick(HWND window)
@@ -2078,209 +1872,6 @@ static void move_focus(HWND window, int step)
 	}
 }
 
-static int text_field(const struct el_form_control *control)
-{
-	return control && control->mode == FORM_MODE_NORMAL &&
-		(control->type == FC_TEXT || control->type == FC_PASSWORD ||
-		 control->type == FC_TEXTAREA);
-}
-
-static int edit_text_field(HWND window, const struct el_form_control *control,
-			   const POINT *pointer)
-{
-	WCHAR text[FORM_TEXT_LIMIT * 2 + 1];
-	char *original;
-	struct el_box bounds;
-	RECT area;
-	DWORD style = WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL;
-	int left, top, right, bottom;
-	int limit = FORM_TEXT_LIMIT;
-	int end;
-
-	if (!ce_page_link_bounds(page, current.active, &bounds))
-		return 0;
-	if (!pointer) {
-		int old_top = current.top;
-
-		current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - rows));
-		scroll_page(window, old_top);
-	}
-	page_rectangle(window, &area);
-	left = int_max(0, bounds.x * cell_width);
-	top = int_max(area.top, area.top + (bounds.y - current.top) * cell_height);
-	right = int_min(area.right, (bounds.x + bounds.width) * cell_width);
-	bottom = int_min(area.bottom, area.top + (bounds.y + bounds.height - current.top) *
-			 cell_height);
-	if (left >= right || top >= bottom)
-		return 0;
-
-	original = ce_page_form_text(page, control);
-	if (!original || !ce_utf8_to_wide(original, text, sizeof_array(text))) {
-		free(original);
-		show_message(window, L"The form field is too long.");
-		return 0;
-	}
-	free(original);
-	for (end = 0; text[end]; ++end)
-		;
-	if (control->maxlength > 0)
-		limit = int_min(limit, control->maxlength);
-	if (control->type == FC_PASSWORD) {
-		style |= ES_PASSWORD;
-	} else if (control->type == FC_TEXTAREA) {
-		int read, write;
-
-		style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
-		if (control->wrap != FORM_WRAP_NONE)
-			style &= ~ES_AUTOHSCROLL;
-		/* The CE edit control uses CRLF for new lines. */
-		for (read = 0, write = 0; text[read]; ++read, ++write) {
-			if (text[read] == L'\n' && (!read || text[read - 1] != L'\r'))
-				++write;
-		}
-		if (write >= sizeof_array(text)) {
-			show_message(window, L"The form field is too long.");
-			return 0;
-		}
-		limit = int_min(FORM_TEXT_LIMIT * 2, limit + write - read);
-		end = write;
-		text[write] = 0;
-		while (read > 0) {
-			text[--write] = text[--read];
-			if (text[write] == L'\n' && (!read || text[read - 1] != L'\r'))
-				text[--write] = L'\r';
-		}
-	}
-	if (loading_page()) {
-		cancel_request(window);
-		show_address(current.url);
-	}
-	form_entry = CreateWindow(L"EDIT", L"", style, left, top, right - left, bottom - top,
-				  window, (HMENU)CONTROL_FORM_EDIT, browser_instance, NULL);
-	if (!form_entry) {
-		show_message(window, L"Could not open the form field.");
-		return 0;
-	}
-	form_entry_link = current.active;
-	SendMessage(form_entry, WM_SETFONT, (WPARAM)font, FALSE);
-	if (!SetWindowText(form_entry, text)) {
-		finish_form_edit(window, 0);
-		show_message(window, L"Could not open the form field.");
-		return 0;
-	}
-	SendMessage(form_entry, EM_LIMITTEXT, limit, 0);
-	SendMessage(form_entry, EM_SETMODIFY, FALSE, 0);
-	SetFocus(form_entry);
-#ifdef PELINKS_WINDOWS_MOBILE
-	if (pointer) {
-		int index = LOWORD(SendMessage(form_entry, EM_CHARFROMPOS, 0,
-					      MAKELPARAM(pointer->x - left, pointer->y - top)));
-
-		if (index > 0 && index <= end)
-			end = index;
-		else if (index == 0 && pointer->x - left < cell_width)
-			end = 0;
-	}
-	SendMessage(form_entry, EM_SETSEL, end, end);
-	ce_mobile_keyboard(1);
-#else
-	if (pointer)
-		SendMessage(form_entry, WM_LBUTTONDOWN, MK_LBUTTON,
-			    MAKELPARAM(pointer->x - left, pointer->y - top));
-	else
-		SendMessage(form_entry, EM_SETSEL, end, end);
-#endif
-	return 1;
-}
-
-static void edit_form(HWND window, const struct el_form_control *control)
-{
-	struct ce_page *original_page = page;
-
-	switch (control->type) {
-	case FC_CHECKBOX:
-	case FC_RADIO:
-		if (!ce_page_form_set_state(page, control, control->type == FC_RADIO ||
-					   !ce_page_form_state(page, control)))
-			show_message(window, L"Could not change the form field.");
-		break;
-	case FC_SELECT: {
-		int index = ce_page_form_state(page, control);
-
-		begin_page_action(window);
-		if (ce_browser_choose(window, browser_instance, L"Choose a Value",
-				      (const char *const *)control->labels, control->nvalues, &index, 0) &&
-		    !ce_page_form_set_state(page, control, index))
-			show_message(window, L"Could not change the form field.");
-		end_page_action(window);
-		break;
-	}
-	case FC_RESET:
-		ce_page_form_reset(page, control);
-		break;
-	case FC_FILE: {
-		char path[3 * MAX_PATH + 1];
-		int picked;
-
-		if (!ce_form_file_supported(control)) {
-			show_message(window, L"This form does not support file uploads.");
-			break;
-		}
-		begin_page_action(window);
-		picked = ce_browser_upload_pick(window, path, sizeof(path));
-		if (picked == -2)
-			show_message(window, L"Choose a file smaller than 128 KiB.");
-		else if (picked < 0 || (picked && !ce_page_form_set_text(page, control, path)))
-			show_message(window, L"Could not select the file.");
-		end_page_action(window);
-		break;
-	}
-	case FC_SUBMIT: {
-		struct ce_form_submission submission;
-
-		if (!ce_page_form_submit(page, control, &submission)) {
-			if (submission.upload_error == CE_FORM_UPLOAD_TOO_LARGE)
-				show_message(window, L"The upload exceeds 128 KiB.");
-			else if (submission.upload_error == CE_FORM_UPLOAD_UNREADABLE)
-				show_message(window, L"Could not read the selected file.");
-			else
-				show_message(window, L"This form could not be submitted.");
-			break;
-		}
-		if (!c_strncasecmp(current.url, "https://", 8) &&
-		    c_strncasecmp(submission.url, "https://", 8)) {
-			show_message(window, L"The form submits to an insecure address.");
-		} else if (!c_strncasecmp(current.url, "http", 4) &&
-			   c_strncasecmp(submission.url, "http://", 7) &&
-			   c_strncasecmp(submission.url, "https://", 8)) {
-			show_message(window, L"The form does not submit to a web address.");
-		} else {
-			open_url_body(window, submission.url, NAV_OPEN, submission.body,
-				      submission.body_length, submission.content_type);
-		}
-		ce_form_submission_free(&submission);
-		return;
-	}
-	default:
-		break;
-	}
-	if (page == original_page) {
-		if (control->type == FC_RADIO || control->type == FC_RESET) {
-			int index;
-			int count = ce_page_link_count(page);
-
-			for (index = 0; index < count; ++index) {
-				const struct el_form_control *field = ce_page_form_control(page, index);
-
-				if (field && field->form == control->form)
-					invalidate_link(window, index);
-			}
-		} else {
-			invalidate_link(window, current.active);
-		}
-	}
-}
-
 static void follow_link(HWND window, const POINT *pointer)
 {
 	const char *url;
@@ -2291,9 +1882,11 @@ static void follow_link(HWND window, const POINT *pointer)
 	url = ce_page_link(page, current.active);
 	if (url) {
 		if (c_strncasecmp(current.url, "file:", 5) &&
-		    !c_strncasecmp(url, "file:", 5))
+		    !c_strncasecmp(url, "file:", 5)) {
+			show_message(window, L"Web pages can't open files on this device.");
 			return;
-		open_url(window, url, NAV_OPEN);
+		}
+		open_url_from(window, url, NAV_OPEN, current.url, NULL, 0, NULL);
 		return;
 	}
 	control = ce_page_form_control(page, current.active);
@@ -2416,8 +2009,11 @@ static void clear_history(HWND window)
 
 	memset(&recent_history, 0, sizeof(recent_history));
 	memset(&history, 0, sizeof(history));
-	for (tab = 0; tab < tab_count; ++tab)
+	page_history_first = page_history_last = 0;
+	for (tab = 0; tab < tab_count; ++tab) {
 		memset(&tabs[tab].history, 0, sizeof(tabs[tab].history));
+		tabs[tab].page_history_first = tabs[tab].page_history_last = 0;
+	}
 	update_toolbar();
 	if (!ce_state_clear(CE_STATE_HISTORY))
 		show_message(window, L"Could not remove saved history.");
@@ -2457,10 +2053,13 @@ static void switch_tab(HWND window, int destination, int closing)
 		source->page_style_revision = page_style_revision;
 		source->location = current;
 		source->history = history;
+		source->page_history_first = page_history_first;
+		source->page_history_last = page_history_last;
 		memcpy(source->bitmaps, image_bitmaps, sizeof(image_bitmaps));
 		source->next_image = next_image;
 		source->page_images_enabled = page_images_enabled;
 	}
+	typed_address[0] = 0;
 	page = target->page;
 	displayed_request = target->response;
 	alternate_displayed = target->alternate;
@@ -2469,6 +2068,8 @@ static void switch_tab(HWND window, int destination, int closing)
 	page_style_revision = target->page_style_revision;
 	current = target->location;
 	history = target->history;
+	page_history_first = target->page_history_first;
+	page_history_last = target->page_history_last;
 	memcpy(image_bitmaps, target->bitmaps, sizeof(image_bitmaps));
 	next_image = target->next_image;
 	page_images_enabled = target->page_images_enabled;
@@ -2821,7 +2422,10 @@ static void paint_page(HWND window)
 		int column = first_column;
 		RECT rectangle;
 
-		rectangle.left = first_column * cell_width;
+		/* Start with the first cell of a double-width character. */
+		if (column > 0 && column < column_end && cells[column].data == UCS_NO_CHAR)
+			--column;
+		rectangle.left = column * cell_width;
 		rectangle.top = area.top + row * cell_height;
 		rectangle.bottom = int_min(area.bottom, rectangle.top + cell_height);
 		while (column < column_end) {
@@ -2830,6 +2434,7 @@ static void paint_page(HWND window)
 			int back = TERM_COLOR_BACKGROUND_16(cell->c.color);
 			int selected = cell_highlighted(column, document_row);
 			int count = 1;
+			int width;
 
 			glyphs[0] = cell_glyph(cell);
 			/* Draw plain text together and keep other glyphs clipped to their cells. */
@@ -2845,14 +2450,18 @@ static void paint_page(HWND window)
 					glyphs[count++] = glyph;
 				}
 			}
-			rectangle.right = rectangle.left + count * cell_width;
+			width = count;
+			if (count == 1 && cell->data != UCS_NO_CHAR && column + 1 < int_min(columns, length) &&
+			    cells[column + 1].data == UCS_NO_CHAR)
+				width = 2;
+			rectangle.right = rectangle.left + width * cell_width;
 			SetTextColor(dc, selected ? RGB(255, 255, 255) : ce_colour(fore));
 			SetBkColor(dc, selected ? RGB(0, 0, 0) :
 				   (back == 7 ? RGB(255, 255, 255) : ce_colour(back)));
 			ExtTextOut(dc, rectangle.left, rectangle.top, ETO_OPAQUE | ETO_CLIPPED,
 				   &rectangle, glyphs, count, count > 1 ? advances : NULL);
 			rectangle.left = rectangle.right;
-			column += count;
+			column += width;
 		}
 		rectangle.left = int_max(dirty.left, rectangle.left);
 		rectangle.right = dirty.right;
@@ -2953,24 +2562,6 @@ static void layout_header(int width, int height)
 }
 
 #ifdef PELINKS_WINDOWS_MOBILE
-static void position_form_entry(HWND window)
-{
-	struct el_box bounds;
-	RECT area;
-	int left, top, right, bottom;
-
-	if (!ce_page_link_bounds(page, form_entry_link, &bounds))
-		return;
-	current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - rows));
-	current.top = int_max(0, int_min(current.top, scroll_limit()));
-	page_rectangle(window, &area);
-	left = int_max(area.left, int_min(area.right - cell_width, bounds.x * cell_width));
-	top = int_max(area.top, area.top + (bounds.y - current.top) * cell_height);
-	right = int_min(area.right, int_max(left + cell_width, (bounds.x + bounds.width) * cell_width));
-	bottom = int_min(area.bottom, area.top + (bounds.y + bounds.height - current.top) * cell_height);
-	MoveWindow(form_entry, left, top, int_max(1, right - left), int_max(1, bottom - top), TRUE);
-}
-
 static int resize_mobile_window(HWND window)
 {
 	RECT desired, current_rect;
@@ -3187,7 +2778,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 #endif
 			else if (*current.url) {
 				SetFocus(window);
-				open_url(window, current.url, history.count ? history.selected : NAV_OPEN);
+				open_url(window, current.url, history.count ? history.selected : NAV_RELOAD);
 			} else
 				edit_address(window);
 			return 0;
@@ -3233,8 +2824,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		case COMMAND_CLEAR_COOKIES: clear_cookies(window); return 0;
 		case COMMAND_CLEAR_GEMINI:
 			begin_page_action(window);
-			if (MessageBox(window, L"Clear all remembered Gemini certificates?",
-				       APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES &&
+			if (message_box(window, L"Clear all remembered Gemini certificates?",
+					MB_YESNO | MB_ICONQUESTION) == IDYES &&
 			    !ce_gemini_clear_pins())
 				show_message(window, L"Could not clear Gemini trust.");
 			end_page_action(window);
@@ -3273,6 +2864,22 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			finish_address(window);
 		return 0;
 #endif
+	case FINISH_MODAL:
+		finish_deferred(window);
+		return 0;
+	case WM_COPYDATA: {
+		/* The sender waits, so open the address later. */
+		int answer = ce_instance_address((const COPYDATASTRUCT *)lparam, launch_address,
+						 sizeof_array(launch_address));
+
+		if (answer)
+			PostMessage(window, OPEN_LAUNCH, 0, 0);
+		return answer;
+	}
+	case OPEN_LAUNCH:
+		raise_window(window);
+		open_launch(window);
+		return 0;
 	case WM_TIMER:
 		if (wparam == ACTIVITY_TIMER) {
 			if (!page_modal_depth)
@@ -3414,8 +3021,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 #endif
 		ce_ras_check(&dial_link, &error);
 		if (dial_link.owned && !dial_link.hanging_up &&
-		    MessageBox(window, L"Disconnect from Remote Networking?",
-							 APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES)
+		    message_box(window, L"Disconnect from Remote Networking?",
+				MB_YESNO | MB_ICONQUESTION) == IDYES)
 			ce_ras_disconnect(&dial_link);
 		break;
 	}
@@ -3424,15 +3031,22 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 
 		KillTimer(window, ACTIVITY_TIMER);
 		free(network_profiles);
+		network_profiles = NULL;
+		network_profile_count = 0;
 		ce_library_close(library);
+		library = NULL;
 		if (settings.keep_cookies)
 			ce_cookie_save(cookies, 0);
 		ce_cookie_free(cookies);
+		cookies = NULL;
 		ce_http_close(pending_request);
+		pending_request = NULL;
 		ce_alternate_close(alternate_pending);
+		alternate_pending = NULL;
 		ce_download_cancel(&download);
 		clear_displayed_response();
 		ce_stylesheets_close(stylesheets);
+		stylesheets = NULL;
 		clear_images();
 		for (tab = 0; tab < tab_count; ++tab) {
 			struct browser_tab *parked = &tabs[tab];
@@ -3445,11 +3059,18 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			ce_alternate_close(parked->alternate);
 			ce_stylesheets_close(parked->stylesheets);
 			ce_close_page(parked->page);
+			memset(parked, 0, sizeof(*parked));
 		}
+		tab_count = 1;
+		active_tab = 0;
 		ce_http_disconnect_idle();
 		ce_http_clear_auth();
 		ce_tls_shutdown();
 		ce_close_page(page);
+		page = NULL;
+		form_entry = NULL;
+		deferred_close = deferred_relayout = deferred_memory_release = 0;
+		ce_instance_release();
 		PostQuitMessage(0);
 		return 0;
 	}
@@ -3469,10 +3090,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	RECT area;
 	DWORD style = WS_BORDER | WS_SYSMENU | WS_CLIPCHILDREN;
 	WCHAR launch[ADDRESS_CAPACITY + 1];
-	char url[URL_CAPACITY];
+	unsigned int length;
+	int quoted = *arguments == L'"';
 
 	(void)previous;
 	(void)show;
+	if (quoted)
+		++arguments;
+	for (length = 0; arguments[length] && (!quoted || arguments[length] != L'"') &&
+	     length < sizeof_array(launch) - 1; ++length)
+		launch[length] = arguments[length];
+	launch[length] = 0;
+	if (!ce_instance_claim(launch))
+		return 0;
 #ifdef PELINKS_WINDOWS_MOBILE
 	if (!ce_net_startup()) {
 		show_message(NULL, L"Could not start TCP/IP.");
@@ -3529,24 +3159,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	ShowWindow(window, SW_SHOW);
 	MoveWindow(window, area.left, area.top, area.right - area.left,
 		   area.bottom - area.top, TRUE);
-	if (*arguments) {
-		unsigned int length;
-		int quoted = *arguments == L'"';
-
-		if (quoted)
-			++arguments;
-		for (length = 0; arguments[length] && (!quoted || arguments[length] != L'"') &&
-		     length < sizeof_array(launch) - 1; ++length)
-			launch[length] = arguments[length];
-		launch[length] = 0;
-		if (*launch == L'\\' || *launch == L'/') {
-			if (file_url(launch, url))
-				open_url(window, url, NAV_OPEN);
-		} else {
-			SetWindowText(address_entry, launch);
-			open_address(window);
-		}
-	}
+	ce_instance_ready(window);
+	open_typed(window, launch);
 	UpdateWindow(window);
 	while ((result = GetMessage(&message, NULL, 0, 0)) > 0) {
 		int child = header_control(message.hwnd);
