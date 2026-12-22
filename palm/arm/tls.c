@@ -122,8 +122,13 @@ static int seed_once(void *context, unsigned char *data, size_t length)
 static int init_random(void)
 {
 	unsigned char replacement[ARM_SEED_SIZE];
-	static const unsigned char personal[] = "pElinks Palm TLS";
+	static const unsigned char name[] = "pElinks Palm TLS";
+	unsigned char personal[sizeof(name) + ARM_DEVICE_SIZE] = {0};
 	int status = ARM_BAD_SEED;
+
+	/* The saved seed is the secret. This keeps two Palms with a copied seed apart. */
+	memcpy(personal, name, sizeof(name));
+	callback(ARM_DEVICE, (unsigned long)(personal + sizeof(name)), 0);
 
 	seed_used = 0;
 	mbedtls_ctr_drbg_set_entropy_len(&rng, ARM_SEED_SIZE);
@@ -282,7 +287,24 @@ static long open_tls(const char *host, int gemini)
 	return ARM_READY;
 }
 
-static long gemini_fingerprint(unsigned char output[ARM_FINGERPRINT_SIZE])
+static unsigned long unix_time(const mbedtls_x509_time *time)
+{
+	static const unsigned short days_before[] = {0, 31, 59, 90, 120, 151,
+						     181, 212, 243, 273, 304, 334};
+	unsigned long days;
+	int year;
+
+	if (time->year < 1970 || time->mon < 1 || time->mon > 12)
+		return 0;
+	if (time->year > 2105)
+		return 0xffffffffUL;
+	days = days_before[time->mon - 1] + time->day - 1 + (time->mon > 2 && leap_year(time->year));
+	for (year = 1970; year < time->year; ++year)
+		days += 365UL + leap_year(year);
+	return days * 86400UL + time->hour * 3600UL + time->min * 60UL + time->sec;
+}
+
+static long gemini_fingerprint(unsigned char output[ARM_FINGERPRINT_SIZE + ARM_EXPIRY_SIZE])
 {
 	const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&ssl);
 	uint32_t flags = mbedtls_ssl_get_verify_result(&ssl);
@@ -291,6 +313,7 @@ static long gemini_fingerprint(unsigned char output[ARM_FINGERPRINT_SIZE])
 		return ARM_BAD_CHAIN;
 	if (flags & ~MBEDTLS_X509_BADCERT_NOT_TRUSTED)
 		return tls_error(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+	put_word(output + ARM_FINGERPRINT_SIZE, unix_time(&peer->valid_to));
 	return mbedtls_sha256(peer->raw.p, peer->raw.len, output, 0) == 0 ? ARM_READY : ARM_FAILED;
 }
 

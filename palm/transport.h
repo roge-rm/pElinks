@@ -6,10 +6,16 @@
 
 #define PALM_IO_ERROR (-1)
 #define PALM_IO_PENDING (-2)
+/* The connection closed without saying the data was complete. Reads only. */
+#define PALM_IO_TRUNCATED (-3)
 
 struct palm_secure_ops {
+	/*
+	 * Low_memory becomes true when more free memory could have helped. It has to stay
+	 * valid until close, as step can set it too.
+	 */
 	void *(*open)(UInt16 netlib, NetSocketRef socket, const Char *host, UInt16 port,
-		      const Char **error);
+		      const Char **error, Boolean *low_memory);
 	/* 1 when ready, 0 while waiting, -1 on error. */
 	Int16 (*step)(void *state);
 	Int16 (*read)(void *state, void *buf, UInt16 len);

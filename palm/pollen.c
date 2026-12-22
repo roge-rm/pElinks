@@ -325,7 +325,7 @@ static void pollen_close(void *opaque)
 }
 
 static Boolean open_pair(struct pollen_link *link, const Char *identity,
-			 const UInt8 *key, const Char **error)
+			 const UInt8 *key, const Char **error, Boolean *low_memory)
 {
 	pm_psk_io io;
 	UInt8 seed[PM_SEED_LEN];
@@ -336,6 +336,7 @@ static Boolean open_pair(struct pollen_link *link, const Char *identity,
 		link->psk = MemPtrNew(sizeof(*link->psk));
 	if (!link->psk || !link->tx) {
 		*error = "Not enough memory for the paired Pollen connection.";
+		*low_memory = true;
 		return false;
 	}
 	io.recv = paired_recv;
@@ -361,7 +362,7 @@ static Boolean open_pair(struct pollen_link *link, const Char *identity,
 }
 
 static void *pollen_open(UInt16 netlib, NetSocketRef socket, const Char *host,
-			 UInt16 port, const Char **error)
+			 UInt16 port, const Char **error, Boolean *low_memory)
 {
 	struct pollen_link *link;
 	Char identity[PALM_POLLEN_ID_SIZE], digits[7];
@@ -381,6 +382,7 @@ static void *pollen_open(UInt16 netlib, NetSocketRef socket, const Char *host,
 	link = MemPtrNew(sizeof(*link));
 	if (!link) {
 		*error = "Not enough memory.";
+		*low_memory = true;
 		return NULL;
 	}
 	MemSet(link, sizeof(*link), 0);
@@ -390,7 +392,7 @@ static void *pollen_open(UInt16 netlib, NetSocketRef socket, const Char *host,
 	StrIToA(digits, port);
 	StrPrintF(link->command, "TLS1 %s %s\r\n", host, digits);
 	link->size = StrLen(link->command);
-	if (palm_pollen_pairing(identity, key) && !open_pair(link, identity, key, error)) {
+	if (palm_pollen_pairing(identity, key) && !open_pair(link, identity, key, error, low_memory)) {
 		pollen_close(link);
 		link = NULL;
 	}

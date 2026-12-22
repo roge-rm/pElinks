@@ -32,6 +32,8 @@ const char *palm_page_image_url(const struct palm_page *page, unsigned int index
 void *palm_page_image_at(const struct palm_page *page, int row, int *part);
 int palm_page_attach_image(struct palm_page *page, unsigned int index, void *image, unsigned int rows,
 			   int *first_row);
+int palm_page_text_row(const struct palm_page *page, int row, int *at_image);
+int palm_page_shown_row(const struct palm_page *page, int row, int at_image);
 int palm_page_bold(const struct palm_page *page, int row, int column);
 void palm_page_set_source(struct palm_page *page, char *source, unsigned int length);
 const char *palm_page_source(const struct palm_page *page, unsigned int *length);
@@ -53,7 +55,8 @@ int palm_page_control(const struct palm_page *page, int row, int column);
 enum palm_form_kind palm_page_control_kind(const struct palm_page *page, int control);
 int palm_page_control_checked(const struct palm_page *page, int control);
 void palm_page_control_toggle(struct palm_page *page, int control);
-void palm_page_control_text(const struct palm_page *page, int control, char *text, unsigned int capacity);
+/* Return 0 when the text can't hold all of the value. */
+int palm_page_control_text(const struct palm_page *page, int control, char *text, unsigned int capacity);
 unsigned int palm_form_glyph_utf8(unsigned char letter, char output[3]);
 int palm_page_control_edit(struct palm_page *page, int control, const char *text);
 int palm_page_control_file(struct palm_page *page, int control, const char *path);
@@ -63,6 +66,8 @@ int palm_page_control_selection(const struct palm_page *page, int control);
 void palm_page_control_option(const struct palm_page *page, int control, int choice,
 			      char *text, unsigned int capacity);
 void palm_page_control_select(struct palm_page *page, int control, int choice);
+/* True when the form fields hold changes that would be lost with the page. */
+int palm_page_edited(const struct palm_page *page);
 void palm_page_form_reset(struct palm_page *page, int control);
 const char *palm_page_form_action(const struct palm_page *page, int control,
 				 int *post, int *password, int *multipart);

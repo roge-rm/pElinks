@@ -68,6 +68,10 @@
 #define ClearGeminiAlert 1503
 #define InsecureSignIn 1504
 #define SignInSite 1505
+#define GeminiChangedAlert 1506
+#define GeminiFullAlert 1507
+#define LowMemoryAlert 1508
+#define WebTextPartAlert 1509
 
 #define SettingsForm 1700
 #define SettingsDirect 1701

@@ -1,5 +1,6 @@
 /* The shared decoder is compiled separately with 32-bit int on Palm. */
 #define PALM_IMAGE_DECODE
+#include "block.h"
 #include "../ce/image_decode.c"
 
 #include "gzip.h"

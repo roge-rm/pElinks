@@ -1,6 +1,6 @@
 #include "local_resources.h"
 
-FORM ID LocalFilesForm AT (2 2 156 156) MODAL USABLE DEFAULTBTNID LocalFilesOpen
+FORM ID LocalFilesForm AT (2 2 156 156) MODAL USABLE DEFAULTBTNID LocalFilesCancel
 BEGIN
   TITLE "Open File"
   FIELD ID LocalFilesDirectory AT (6 17 143 13) USABLE NONEDITABLE SINGLELINE

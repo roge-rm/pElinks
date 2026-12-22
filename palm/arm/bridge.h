@@ -7,6 +7,9 @@
 #define ARM_CA_MAX_SIZE 8192
 #define ARM_CA_MAGIC "PLCA0002"
 #define ARM_FINGERPRINT_SIZE 32
+/* A big-endian Unix time follows the fingerprint. 0 means unknown. */
+#define ARM_EXPIRY_SIZE 4
+#define ARM_DEVICE_SIZE 32
 
 enum arm_operation {
 	ARM_OPEN,
@@ -27,7 +30,8 @@ enum arm_callback {
 	ARM_CA_FIND,
 	ARM_CA_READ,
 	ARM_SEED_READ,
-	ARM_SEED_SAVE
+	ARM_SEED_SAVE,
+	ARM_DEVICE
 };
 
 enum arm_result {

@@ -10,9 +10,6 @@
 
 #define LINE_LIMIT 2048
 #define COLUMN_LIMIT 256
-#define LINK_LIMIT 96
-#define ANCHOR_LIMIT 96
-#define STRING_LIMIT 6144
 #define TITLE_LIMIT 64
 #define TARGET_LIMIT 512
 #define PAGE_BUFFER_LIMIT 61440UL
@@ -22,13 +19,16 @@
 #define SHEET_LIMIT 16
 #define EXTERNAL_SHEET_LIMIT 4
 #define EXTERNAL_SHEET_SIZE 12288U
-#define ELEMENT_LIMIT 40
+#define ELEMENT_LIMIT 80
+/* Room for elements that can leave out their end tags. They end each other before it fills. */
+#define OPTIONAL_LIMIT 12
 #define IMAGE_LIMIT 6
 #define CELL_BOLD 128
-#define CELL_LINK 127
-#define FORM_LIMIT 8
-#define CONTROL_LIMIT 40
-#define CHOICE_LIMIT 28
+#define CELL_LINK 1
+#define RECORD_ANCHOR 0x8000U
+#define FORM_LIMIT 24
+#define CONTROL_LIMIT 240
+#define CHOICE_LIMIT 240
 #define CONTROL_ENABLED 1
 #define CONTROL_MARKED 2
 #define CONTROL_DEFAULT 4
@@ -36,9 +36,12 @@
 #define CONTROL_REQUIRED 16
 #define CONTROL_OVERRIDE 32
 #define CONTROL_NO_VALIDATE 64
+#define CONTROL_PARTNER 128
 
+/* A form without an action was named by a control before its own tag. */
 struct form_record {
 	unsigned short action;
+	unsigned short id;
 	unsigned char post;
 	unsigned char unsupported;
 	unsigned char submit;
@@ -67,9 +70,9 @@ struct form_choice {
 };
 
 struct page_forms {
-	struct form_record forms[FORM_LIMIT];
-	struct form_control controls[CONTROL_LIMIT];
-	struct form_choice choices[CHOICE_LIMIT];
+	struct form_record *forms;
+	struct form_control *controls;
+	struct form_choice *choices;
 	unsigned char form_count;
 	unsigned char control_count;
 	unsigned char choice_count;
@@ -92,7 +95,7 @@ struct page_image {
 	unsigned short url;
 	unsigned short row;
 	unsigned short rows;
-	unsigned char link;
+	unsigned short link;
 	void *bitmap;
 };
 
@@ -102,16 +105,46 @@ struct element {
 	unsigned char hidden;
 };
 
-struct link {
-	unsigned short target;
-	unsigned short control;
-};
+/* Tags that can end elements left open before them, and the elements that stop the search. */
+#define OPEN_P 1
+#define OPEN_ITEM 2
+#define OPEN_TERM 4
+#define OPEN_CELL 8
+#define OPEN_ROW 16
+#define OPEN_GROUP 32
+#define OPEN_OPTION 64
+#define OPEN_LIST 128
+#define OPEN_TABLE 256
+#define OPEN_OPTIONAL (OPEN_P | OPEN_ITEM | OPEN_TERM | OPEN_CELL | OPEN_ROW | OPEN_GROUP | OPEN_OPTION)
 
-struct anchor {
+#define STYLE_DISPLAY 3
+#define STYLE_BOLD 4
+#define STYLE_SPACE 8
+#define STYLE_HIDDEN 16
+
+/* An open element. Its name is an offset into the source. */
+struct open_element {
 	unsigned short name;
-	unsigned short row;
+	unsigned short kind;
+	unsigned char length;
+	unsigned char style;
 };
 
+/*
+ * A link or anchor, in page order. A link covers the marked cells from start up to the
+ * next link. Extra is its control number, or RECORD_ANCHOR and a row.
+ */
+struct record {
+	unsigned short start;
+	unsigned short text;
+	unsigned short extra;
+};
+
+/*
+ * Lines grow up from the start of text while strings grow down from its end. Cells hold
+ * the style of each character, with the records growing down from their end. A string
+ * is known by its distance from the end of text.
+ */
 struct palm_page {
 	char *text;
 	unsigned char *cells;
@@ -119,27 +152,26 @@ struct palm_page {
 	unsigned int source_length;
 	struct page_forms *forms;
 	unsigned short lines[LINE_LIMIT + 1];
-	struct link links[LINK_LIMIT];
-	struct anchor anchors[ANCHOR_LIMIT];
 	struct page_image images[IMAGE_LIMIT];
-	char strings[STRING_LIMIT];
 	char title[TITLE_LIMIT];
-	unsigned int capacity;
+	unsigned int text_size;
+	unsigned int cells_size;
 	unsigned int used;
 	unsigned int strings_used;
+	unsigned int record_count;
 	int line_count;
-	int link_count;
-	int anchor_count;
 	unsigned int image_count;
 	int truncated;
+	int incomplete;
 };
 
 struct flow {
 	struct palm_page *page;
+	const char *source;
 	const unsigned char *glyph_widths;
 	const unsigned char *bold_widths;
 	const struct palm_css *css;
-	struct element elements[ELEMENT_LIMIT];
+	struct open_element elements[ELEMENT_LIMIT + OPTIONAL_LIMIT];
 	unsigned int depth;
 	unsigned int overflow;
 	unsigned int options;
@@ -153,6 +185,7 @@ struct flow {
 	int preformatted;
 	int bold;
 	int hidden;
+	int tag_scan;
 	int form;
 	unsigned int fieldset_depth;
 	unsigned int disabled_fieldset;
@@ -305,11 +338,23 @@ static unsigned char glyph(unsigned long code)
 	}
 }
 
+static struct record *record(const struct palm_page *page, unsigned int index)
+{
+	return (struct record *)(page->cells + page->cells_size) - 1 - index;
+}
+
+static const char *string(const struct palm_page *page, unsigned int offset)
+{
+	return offset ? page->text + page->text_size - offset : "";
+}
+
 static void append_line(struct flow *flow, unsigned int count)
 {
 	struct palm_page *page = flow->page;
+	unsigned int end = page->used + count + 1;
 
-	if (page->line_count >= LINE_LIMIT || page->used + count + 1 > page->capacity) {
+	if (page->line_count >= LINE_LIMIT || end > page->text_size - page->strings_used ||
+	    end > page->cells_size - page->record_count * sizeof(struct record)) {
 		page->truncated = 1;
 		return;
 	}
@@ -378,7 +423,7 @@ static void put(struct flow *flow, char c)
 		}
 	}
 	flow->line[flow->width] = c;
-	flow->cells[flow->width++] = flow->link | (flow->bold ? CELL_BOLD : 0);
+	flow->cells[flow->width++] = (flow->link ? CELL_LINK : 0) | (flow->bold ? CELL_BOLD : 0);
 	flow->used_pixels += pixels;
 }
 
@@ -430,10 +475,12 @@ static int utf8(unsigned long code, char *bytes)
 }
 
 static unsigned short save_string_full(struct palm_page *page, struct palm_slice value, int trim,
-				       int line_breaks)
+				       int line_breaks, const char *suffix)
 {
-	unsigned int offset = page->strings_used;
-	unsigned int used = offset;
+	/* Build the string in the free space, then move it to the end. */
+	char *output = page->text + page->used;
+	unsigned int room = page->text_size - page->used - page->strings_used;
+	unsigned int used = 0;
 	const char *start = value.start;
 	const char *end;
 
@@ -448,62 +495,74 @@ static unsigned short save_string_full(struct palm_page *page, struct palm_slice
 			--value.length;
 	}
 	end = start + value.length;
-	while (start < end) {
+	while (start < end || *suffix) {
 		char bytes[4];
-		unsigned long code = character(&start, end, 1);
+		unsigned long code = start < end ? character(&start, end, 1) : (unsigned char)*suffix++;
 		int count;
 
 		if ((code < 32 && (!line_breaks || (code != '\r' && code != '\n' && code != '\t'))) ||
 		    code == 127)
 			return 0;
 		count = utf8(code, bytes);
-		if (used + count >= STRING_LIMIT || used + count - offset >= TARGET_LIMIT)
+		if (used + count >= TARGET_LIMIT)
 			return 0;
-		memcpy(page->strings + used, bytes, count);
+		if (used + count >= room) {
+			page->truncated = 1;
+			return 0;
+		}
+		memcpy(output + used, bytes, count);
 		used += count;
 	}
-	if (used >= STRING_LIMIT)
+	if (used >= room) {
+		page->truncated = 1;
 		return 0;
-	page->strings[used] = 0;
-	page->strings_used = used + 1;
-	return offset;
+	}
+	output[used++] = 0;
+	page->strings_used += used;
+	memmove(page->text + page->text_size - page->strings_used, output, used);
+	return page->strings_used;
 }
 
 static unsigned short save_string(struct palm_page *page, struct palm_slice value, int trim)
 {
-	return save_string_full(page, value, trim, 0);
+	return save_string_full(page, value, trim, 0, "");
 }
 
-static int new_link(struct palm_page *page, struct palm_slice target)
+/* Return the record's number from 1, or 0 when there is no room. */
+static unsigned int add_record(struct flow *flow, unsigned short text, unsigned short extra)
 {
-	unsigned short href;
-	struct link *link;
+	struct palm_page *page = flow->page;
+	struct record *entry;
 
-	if (page->link_count >= LINK_LIMIT)
+	if (page->used + (page->record_count + 1) * sizeof(*entry) > page->cells_size) {
+		page->truncated = 1;
 		return 0;
-	href = save_string(page, target, 1);
-	if (!href)
-		return 0;
-	link = &page->links[page->link_count++];
-	link->target = href;
-	link->control = 0;
-	return page->link_count;
+	}
+	entry = record(page, page->record_count++);
+	entry->start = page->used + flow->width;
+	entry->text = text;
+	entry->extra = extra;
+	return page->record_count;
+}
+
+static int new_link(struct flow *flow, struct palm_slice target)
+{
+	unsigned short href = save_string(flow->page, target, 1);
+
+	return href ? add_record(flow, href, 0) : 0;
 }
 
 static void anchor(struct flow *flow, struct palm_slice id)
 {
 	struct palm_page *page = flow->page;
-	struct anchor *entry;
 	unsigned short name;
 
-	if (!id.length || page->anchor_count >= ANCHOR_LIMIT)
+	if (!id.length)
 		return;
 	name = save_string(page, id, 0);
-	if (!name)
-		return;
-	entry = &page->anchors[page->anchor_count++];
-	entry->name = name;
-	entry->row = page->line_count + (flow->paragraph && page->line_count ? 1 : 0);
+	if (name)
+		add_record(flow, name, RECORD_ANCHOR |
+			   (page->line_count + (flow->paragraph && page->line_count ? 1 : 0)));
 }
 
 static int name_character(unsigned char c)
@@ -559,12 +618,18 @@ static struct palm_slice attribute(const char *position, const char *end, const 
 	return value;
 }
 
-static const char *tag_end(const char *start, const char *end)
+/*
+ * Find the end of a tag. Scan starts at 0 for a document. Once a quote stays open to the
+ * end, quotes no longer count, and once no tags end, none are looked for. This keeps the
+ * time linear on broken pages.
+ */
+static const char *tag_end(const char *start, const char *end, int *scan)
 {
+	const char *position = start;
 	int quote = 0;
 
-	while (start < end) {
-		int c = *start;
+	for (; !*scan && position < end; ++position) {
+		int c = *position;
 
 		if (quote) {
 			if (c == quote)
@@ -572,9 +637,15 @@ static const char *tag_end(const char *start, const char *end)
 		} else if (c == '"' || c == '\'') {
 			quote = c;
 		} else if (c == '>') {
-			return start;
+			return position;
 		}
-		++start;
+	}
+	if (*scan < 2) {
+		*scan = 1;
+		for (position = start; position < end; ++position)
+			if (*position == '>')
+				return position;
+		*scan = 2;
 	}
 	return NULL;
 }
@@ -663,7 +734,7 @@ static void mark_radio(struct palm_page *page, struct form_control *control, int
 		struct form_control *item = &forms->controls[i];
 
 		if (item != control && item->type == PALM_FORM_RADIO && item->form == control->form &&
-		    !strcmp(page->strings + item->name, page->strings + control->name)) {
+		    !strcmp(string(page, item->name), string(page, control->name))) {
 			mark_control(page, item, 0);
 			if (initial)
 				item->flags &= ~CONTROL_DEFAULT;
@@ -674,6 +745,64 @@ static void mark_radio(struct palm_page *page, struct form_control *control, int
 		control->flags |= CONTROL_DEFAULT;
 }
 
+static void *grow(void *array, unsigned int count, unsigned int limit, unsigned int step,
+		  unsigned int size)
+{
+	if (count >= limit)
+		return NULL;
+	return count % step ? array : realloc(array, (count + step) * size);
+}
+
+/* Return the form's number from 1, or 0 when it can't be kept. */
+static unsigned int new_form(struct palm_page *page)
+{
+	struct page_forms *forms = page->forms;
+	struct form_record *larger = NULL;
+
+	if (!forms)
+		forms = page->forms = calloc(1, sizeof(*forms));
+	if (forms)
+		larger = grow(forms->forms, forms->form_count, FORM_LIMIT, 4, sizeof(*larger));
+	if (!larger) {
+		page->incomplete = 1;
+		return 0;
+	}
+	forms->forms = larger;
+	memset(&larger[forms->form_count], 0, sizeof(*larger));
+	return ++forms->form_count;
+}
+
+static unsigned int form_named(struct palm_page *page, struct palm_slice id)
+{
+	unsigned int used = page->strings_used;
+	unsigned short name = save_string(page, id, 0);
+	unsigned int i;
+
+	if (!name)
+		return 0;
+	for (i = 0; page->forms && i < page->forms->form_count; ++i) {
+		if (page->forms->forms[i].id &&
+		    !strcmp(string(page, page->forms->forms[i].id), string(page, name))) {
+			page->strings_used = used;
+			return i + 1;
+		}
+	}
+	i = new_form(page);
+	if (i)
+		page->forms->forms[i - 1].id = name;
+	return i;
+}
+
+/* The form attribute puts a control in a form anywhere on the page. */
+static unsigned int control_form(struct flow *flow, const char *attrs, const char *end)
+{
+	struct palm_slice id = attribute(attrs, end, "form");
+
+	if (!id.start)
+		return flow->form;
+	return id.length ? form_named(flow->page, id) : 0;
+}
+
 static void start_form(struct flow *flow, const char *attrs, const char *end)
 {
 	struct palm_page *page = flow->page;
@@ -681,53 +810,66 @@ static void start_form(struct flow *flow, const char *attrs, const char *end)
 	struct palm_slice action = attribute(attrs, end, "action");
 	struct palm_slice method = attribute(attrs, end, "method");
 	struct palm_slice encoding = attribute(attrs, end, "enctype");
+	struct palm_slice id = attribute(attrs, end, "id");
+	unsigned int number = 0, i;
+	unsigned short target;
 
 	if (flow->form)
 		return;
-	if (!page->forms)
-		page->forms = calloc(1, sizeof(*page->forms));
-	if (!page->forms || page->forms->form_count >= FORM_LIMIT)
-		return;
 	if (!action.start)
 		action = literal("");
-	form = &page->forms->forms[page->forms->form_count];
-	form->action = save_string(page, action, 1);
-	if (!form->action)
+	target = save_string(page, action, 1);
+	if (!target)
 		return;
+	if (id.length)
+		number = form_named(page, id);
+	if (!number || page->forms->forms[number - 1].action)
+		number = new_form(page);
+	if (!number)
+		return;
+	form = &page->forms->forms[number - 1];
+	form->action = target;
 	form->post = equal(method, "post");
 	form->multipart = form->post && equal(encoding, "multipart/form-data");
 	form->no_validate = attribute(attrs, end, "novalidate").start != NULL;
-	form->unsupported = equal(method, "dialog") || (form->post && !form->multipart &&
+	form->unsupported |= equal(method, "dialog") || (form->post && !form->multipart &&
 		encoding.length && !equal(encoding, "application/x-www-form-urlencoded"));
-	flow->form = ++page->forms->form_count;
+	for (i = 0; !form->multipart && i < page->forms->control_count; ++i)
+		if (page->forms->controls[i].form == number && page->forms->controls[i].type == PALM_FORM_FILE &&
+		    (page->forms->controls[i].flags & CONTROL_ENABLED))
+			form->unsupported = 1;
+	flow->form = number;
 }
 
-static struct form_control *add_control(struct flow *flow, enum palm_form_kind type,
-					struct palm_slice name, struct palm_slice value,
-					unsigned int flags)
+static struct form_control *add_control(struct palm_page *page, unsigned int form,
+					enum palm_form_kind type, struct palm_slice name,
+					const char *suffix, struct palm_slice value, unsigned int flags)
 {
-	struct palm_page *page = flow->page;
 	struct page_forms *forms = page->forms;
 	struct form_control *control;
 	unsigned int used = page->strings_used;
 
-	if (!flow->form || forms->control_count >= CONTROL_LIMIT) {
-		if (flow->form)
-			forms->forms[flow->form - 1].unsupported = 1;
+	if (!form)
+		return NULL;
+	control = grow(forms->controls, forms->control_count, CONTROL_LIMIT, 8, sizeof(*control));
+	if (!control) {
+		page->incomplete = 1;
+		forms->forms[form - 1].unsupported = 1;
 		return NULL;
 	}
-	control = &forms->controls[forms->control_count];
+	forms->controls = control;
+	control += forms->control_count;
 	memset(control, 0, sizeof(*control));
-	if (name.length)
-		control->name = save_string(page, name, 0);
+	if (name.length || *suffix)
+		control->name = save_string_full(page, name.length ? name : literal(""), 0, 0, suffix);
 	if (value.length)
-		control->value = save_string_full(page, value, 0, 1);
-	if ((name.length && !control->name) || (value.length && !control->value)) {
+		control->value = save_string_full(page, value, 0, 1, "");
+	if (((name.length || *suffix) && !control->name) || (value.length && !control->value)) {
 		page->strings_used = used;
-		forms->forms[flow->form - 1].unsupported = 1;
+		forms->forms[form - 1].unsupported = 1;
 		return NULL;
 	}
-	control->form = flow->form;
+	control->form = form;
 	control->type = type;
 	control->flags = flags;
 	if (flags & CONTROL_DEFAULT)
@@ -737,7 +879,7 @@ static struct form_control *add_control(struct flow *flow, enum palm_form_kind t
 	if (type == PALM_FORM_RADIO && (flags & CONTROL_DEFAULT) && control->name)
 		mark_radio(page, control, 1);
 	if (type == PALM_FORM_PASSWORD && (flags & CONTROL_ENABLED))
-		forms->forms[flow->form - 1].password = 1;
+		forms->forms[form - 1].password = 1;
 	return control;
 }
 
@@ -745,21 +887,16 @@ static void show_control(struct flow *flow, struct form_control *control, struct
 {
 	struct palm_page *page = flow->page;
 	const char *position, *end;
-	int old_link = flow->link;
+	int old_link = flow->link, link = 0;
 	unsigned int count = 0;
 
 	if (!control || control->type == PALM_FORM_HIDDEN || flow->hidden)
 		return;
 	paragraph(flow, 0);
-	flow->link = 0;
-	if ((control->flags & CONTROL_ENABLED) && !(control->flags & CONTROL_READONLY) &&
-	    page->link_count < LINK_LIMIT) {
-		struct link *link = &page->links[page->link_count++];
-
-		link->target = page->forms->forms[control->form - 1].action;
-		link->control = control - page->forms->controls + 1;
-		flow->link = page->link_count;
-	}
+	if ((control->flags & CONTROL_ENABLED) && !(control->flags & CONTROL_READONLY))
+		link = add_record(flow, page->forms->forms[control->form - 1].action,
+				  control - page->forms->controls + 1);
+	flow->link = link;
 	put(flow, '[');
 	if (control->type == PALM_FORM_CHECK || control->type == PALM_FORM_RADIO) {
 		control->marker = page->used + flow->width;
@@ -772,8 +909,14 @@ static void show_control(struct flow *flow, struct form_control *control, struct
 	while (position < end && count++ < 30)
 		put_text(flow, character(&position, end, 1));
 	put(flow, ']');
-	flow->link = old_link;
 	paragraph(flow, 0);
+	/* The rest of a link around the control starts a new record. */
+	if (old_link && link) {
+		struct record *outer = record(page, old_link - 1);
+
+		old_link = add_record(flow, outer->text, outer->extra);
+	}
+	flow->link = old_link;
 }
 
 static unsigned int control_flags(struct flow *flow, const char *attrs, const char *end)
@@ -800,9 +943,14 @@ static void input(struct flow *flow, const char *attrs, const char *end)
 	enum palm_form_kind kind = PALM_FORM_TEXT;
 	struct form_control *control;
 	unsigned int flags;
+	unsigned int number = control_form(flow, attrs, end);
+	struct form_record *form;
+	const char *suffix = "";
+	int picture = 0;
 
-	if (!flow->form || attribute(attrs, end, "form").start)
+	if (!number)
 		return;
+	form = &flow->page->forms->forms[number - 1];
 	type = attribute(attrs, end, "type");
 	name = attribute(attrs, end, "name");
 	value = attribute(attrs, end, "value");
@@ -811,12 +959,10 @@ static void input(struct flow *flow, const char *attrs, const char *end)
 	if (equal(type, "submit") || equal(type, "reset")) {
 		kind = equal(type, "reset") ? PALM_FORM_RESET : PALM_FORM_SUBMIT;
 		if (kind == PALM_FORM_SUBMIT)
-			flow->page->forms->forms[flow->form - 1].submit = 1;
+			form->submit = 1;
 		label = value.length ? value : literal(kind == PALM_FORM_RESET ? "Reset" : "Submit");
 	} else if (equal(type, "file")) {
-		struct form_record *form = &flow->page->forms->forms[flow->form - 1];
-
-		if (!form->multipart || attribute(attrs, end, "multiple").start) {
+		if ((form->action && !form->multipart) || attribute(attrs, end, "multiple").start) {
 			if (flags & CONTROL_ENABLED)
 				form->unsupported = 1;
 			return;
@@ -825,9 +971,15 @@ static void input(struct flow *flow, const char *attrs, const char *end)
 		value = literal("");
 		label = literal("Choose file");
 	} else if (equal(type, "image")) {
-		if (flags & CONTROL_ENABLED)
-			flow->page->forms->forms[flow->form - 1].unsupported = 1;
-		return;
+		/* An image button sends where it was tapped. */
+		kind = PALM_FORM_SUBMIT;
+		form->submit = 1;
+		picture = 1;
+		suffix = name.length ? ".x" : "x";
+		label = attribute(attrs, end, "alt");
+		if (!label.length)
+			label = value.length ? value : literal("Submit");
+		value = literal("0");
 	} else if (equal(type, "button")) {
 		return;
 	} else {
@@ -849,8 +1001,11 @@ static void input(struct flow *flow, const char *attrs, const char *end)
 		    attribute(attrs, end, "readonly").start)
 			flags |= CONTROL_READONLY;
 	}
-	control = add_control(flow, kind, name, value, flags);
+	control = add_control(flow->page, number, kind, name, suffix, value, flags);
 	show_control(flow, control, label);
+	if (picture && control)
+		add_control(flow->page, number, PALM_FORM_HIDDEN, name, name.length ? ".y" : "y", value,
+			    (flags & CONTROL_ENABLED) | CONTROL_PARTNER);
 }
 
 static void finish_form(struct flow *flow)
@@ -859,8 +1014,9 @@ static void finish_form(struct flow *flow)
 		struct form_record *form = &flow->page->forms->forms[flow->form - 1];
 
 		if (!form->submit) {
-			struct form_control *submit = add_control(flow, PALM_FORM_SUBMIT,
-								literal(""), literal(""), CONTROL_ENABLED);
+			struct form_control *submit = add_control(flow->page, flow->form, PALM_FORM_SUBMIT,
+								literal(""), "", literal(""),
+								CONTROL_ENABLED);
 
 			show_control(flow, submit, literal("Submit"));
 		}
@@ -878,8 +1034,9 @@ static void text_control(struct flow *flow, struct palm_slice kind, const char *
 	struct form_control *control;
 	unsigned int flags = control_flags(flow, attrs, end);
 	enum palm_form_kind type = PALM_FORM_TEXTAREA;
+	unsigned int number = control_form(flow, attrs, end);
 
-	if (attribute(attrs, end, "form").start)
+	if (!number)
 		return;
 	if (equal(kind, "button")) {
 		struct palm_slice button = attribute(attrs, end, "type");
@@ -889,7 +1046,7 @@ static void text_control(struct flow *flow, struct palm_slice kind, const char *
 			return;
 		type = equal(button, "reset") ? PALM_FORM_RESET : PALM_FORM_SUBMIT;
 		if (type == PALM_FORM_SUBMIT)
-			flow->page->forms->forms[flow->form - 1].submit = 1;
+			flow->page->forms->forms[number - 1].submit = 1;
 		value = attribute(attrs, end, "value");
 		while (stop < close && *stop != '<')
 			++stop;
@@ -908,7 +1065,7 @@ static void text_control(struct flow *flow, struct palm_slice kind, const char *
 		if (attribute(attrs, end, "readonly").start)
 			flags |= CONTROL_READONLY;
 	}
-	control = add_control(flow, type, name, value, flags);
+	control = add_control(flow->page, number, type, name, "", value, flags);
 	show_control(flow, control, label);
 }
 
@@ -919,15 +1076,17 @@ static void select_control(struct flow *flow, const char *attrs, const char *end
 	struct palm_slice name = attribute(attrs, end, "name");
 	struct form_control *control;
 	unsigned int flags = control_flags(flow, attrs, end);
+	unsigned int number = control_form(flow, attrs, end);
+	int scan = 0;
 
-	if (attribute(attrs, end, "form").start)
+	if (!number)
 		return;
 	if (attribute(attrs, end, "multiple").start) {
 		if (flags & CONTROL_ENABLED)
-			page->forms->forms[flow->form - 1].unsupported = 1;
+			page->forms->forms[number - 1].unsupported = 1;
 		return;
 	}
-	control = add_control(flow, PALM_FORM_SELECT, name, literal(""), flags);
+	control = add_control(page, number, PALM_FORM_SELECT, name, "", literal(""), flags);
 	if (!control)
 		return;
 	control->first_choice = page->forms->choice_count;
@@ -943,17 +1102,21 @@ static void select_control(struct flow *flow, const char *attrs, const char *end
 		while (pos < close && name_character(*pos))
 			++pos;
 		tag_name.length = pos - tag_name.start;
-		stop = tag_end(pos, close);
+		stop = tag_end(pos, close, &scan);
 		if (!stop)
 			break;
 		if (!equal(tag_name, "option") || attribute(pos, stop, "disabled").start) {
 			pos = stop + 1;
 			continue;
 		}
-		if (control->choice_count >= PALM_FORM_CHOICE_LIMIT || page->forms->choice_count >= CHOICE_LIMIT) {
-			page->forms->forms[flow->form - 1].unsupported = 1;
+		choice = control->choice_count < PALM_FORM_CHOICE_LIMIT ?
+			 grow(page->forms->choices, page->forms->choice_count, CHOICE_LIMIT, 8, sizeof(*choice)) : NULL;
+		if (!choice) {
+			page->incomplete = 1;
+			page->forms->forms[number - 1].unsupported = 1;
 			break;
 		}
+		page->forms->choices = choice;
 		text = stop + 1;
 		while (text < close && *text != '<')
 			++text;
@@ -968,7 +1131,7 @@ static void select_control(struct flow *flow, const char *attrs, const char *end
 		choice->value = value.start ? save_string(page, value, 0) : choice->name;
 		if (!choice->name || !choice->value) {
 			page->strings_used = used;
-			page->forms->forms[flow->form - 1].unsupported = 1;
+			page->forms->forms[number - 1].unsupported = 1;
 			break;
 		}
 		++page->forms->choice_count;
@@ -1002,6 +1165,51 @@ static int same_name(struct palm_slice left, struct palm_slice right)
 	return 1;
 }
 
+static const struct {
+	char name[11];
+	unsigned short kind;
+	unsigned short ends;
+	unsigned short fence;
+} tag_rules[] = {
+	{ "p", OPEN_P, OPEN_P, OPEN_TABLE | OPEN_CELL },
+	{ "li", OPEN_ITEM, OPEN_ITEM, OPEN_LIST | OPEN_TABLE | OPEN_CELL },
+	{ "dt", OPEN_TERM, OPEN_TERM, OPEN_LIST | OPEN_TABLE | OPEN_CELL },
+	{ "dd", OPEN_TERM, OPEN_TERM, OPEN_LIST | OPEN_TABLE | OPEN_CELL },
+	{ "td", OPEN_CELL, OPEN_CELL, OPEN_TABLE | OPEN_ROW },
+	{ "th", OPEN_CELL, OPEN_CELL, OPEN_TABLE | OPEN_ROW },
+	{ "tr", OPEN_ROW, OPEN_ROW | OPEN_CELL, OPEN_TABLE | OPEN_GROUP },
+	{ "tbody", OPEN_GROUP, OPEN_GROUP | OPEN_ROW | OPEN_CELL, OPEN_TABLE },
+	{ "thead", OPEN_GROUP, OPEN_GROUP | OPEN_ROW | OPEN_CELL, OPEN_TABLE },
+	{ "tfoot", OPEN_GROUP, OPEN_GROUP | OPEN_ROW | OPEN_CELL, OPEN_TABLE },
+	{ "option", OPEN_OPTION, OPEN_OPTION, 0 },
+	{ "table", OPEN_TABLE, OPEN_P, OPEN_TABLE | OPEN_CELL },
+	{ "ul", OPEN_LIST, OPEN_P, OPEN_TABLE | OPEN_CELL },
+	{ "ol", OPEN_LIST, OPEN_P, OPEN_TABLE | OPEN_CELL },
+	{ "menu", OPEN_LIST, OPEN_P, OPEN_TABLE | OPEN_CELL },
+	{ "dl", OPEN_LIST, OPEN_P, OPEN_TABLE | OPEN_CELL }
+};
+
+/* Any block element ends an open paragraph. */
+static int ends_paragraph(struct palm_slice name)
+{
+	return heading(name) || equal(name, "div") || equal(name, "section") || equal(name, "article") ||
+	       equal(name, "header") || equal(name, "footer") || equal(name, "nav") ||
+	       equal(name, "main") || equal(name, "aside") || equal(name, "form") ||
+	       equal(name, "pre") || equal(name, "hr") || equal(name, "blockquote") ||
+	       equal(name, "fieldset") || equal(name, "address") || equal(name, "figure") ||
+	       equal(name, "details");
+}
+
+static int tag_rule(struct palm_slice name)
+{
+	unsigned int i;
+
+	for (i = 0; i < sizeof(tag_rules) / sizeof(tag_rules[0]); ++i)
+		if (fold(*name.start) == tag_rules[i].name[0] && equal(name, tag_rules[i].name))
+			return i;
+	return -1;
+}
+
 static struct element styled_element(struct flow *flow, struct palm_slice name,
 				     const char *attrs, const char *end)
 {
@@ -1020,11 +1228,72 @@ static struct element styled_element(struct flow *flow, struct palm_slice name,
 
 static void restore_style(struct flow *flow)
 {
-	const struct element *parent = flow->depth ? &flow->elements[flow->depth - 1] : NULL;
+	unsigned int style = flow->depth ? flow->elements[flow->depth - 1].style : 0;
 
-	flow->bold = parent && parent->style.bold;
-	flow->preformatted = parent && parent->style.preserve_space;
-	flow->hidden = parent && parent->hidden;
+	flow->bold = (style & STYLE_BOLD) != 0;
+	flow->preformatted = (style & STYLE_SPACE) != 0;
+	flow->hidden = (style & STYLE_HIDDEN) != 0;
+}
+
+/*
+ * An element past the limit keeps its parent's style, so nothing is left to undo. One that
+ * can leave out its end tag isn't counted then, and has extra room for when it is the first.
+ */
+static void open_style(struct flow *flow, struct element *element)
+{
+	struct open_element *entry;
+	int rule = tag_rule(element->name);
+	unsigned int kind = rule < 0 ? 0 : tag_rules[rule].kind;
+
+	if (flow->overflow ||
+	    flow->depth >= ELEMENT_LIMIT + (kind & OPEN_OPTIONAL ? OPTIONAL_LIMIT : 0)) {
+		if (!(kind & OPEN_OPTIONAL))
+			++flow->overflow;
+		element->style.bold = flow->bold;
+		element->style.preserve_space = flow->preformatted;
+		element->hidden = flow->hidden;
+		return;
+	}
+	entry = &flow->elements[flow->depth++];
+	entry->name = element->name.start - flow->source;
+	entry->length = element->name.length < 255 ? element->name.length : 255;
+	entry->kind = kind;
+	entry->style = element->style.display | (element->style.bold ? STYLE_BOLD : 0) |
+		       (element->style.preserve_space ? STYLE_SPACE : 0) |
+		       (element->hidden ? STYLE_HIDDEN : 0);
+}
+
+/* End the elements whose end tags can be left out before this one. */
+static void close_implied(struct flow *flow, struct palm_slice name)
+{
+	int rule = tag_rule(name);
+	unsigned int ends, fence, style;
+	unsigned int depth = flow->depth, found = depth;
+
+	/* The elements past the limit may include the one that should stop the search. */
+	if (flow->overflow)
+		return;
+	if (rule >= 0) {
+		ends = tag_rules[rule].ends;
+		fence = tag_rules[rule].fence;
+	} else if (ends_paragraph(name)) {
+		ends = OPEN_P;
+		fence = OPEN_TABLE | OPEN_CELL;
+	} else {
+		return;
+	}
+	while (depth && !(flow->elements[depth - 1].kind & fence)) {
+		--depth;
+		if (flow->elements[depth].kind & ends)
+			found = depth;
+	}
+	if (found == flow->depth)
+		return;
+	style = flow->elements[found].style;
+	flow->depth = found;
+	restore_style(flow);
+	if (!(style & STYLE_HIDDEN) && (style & STYLE_DISPLAY) == PALM_CSS_BLOCK)
+		paragraph(flow, 0);
 }
 
 static struct element close_style(struct flow *flow, struct palm_slice name)
@@ -1035,19 +1304,26 @@ static struct element close_style(struct flow *flow, struct palm_slice name)
 	memset(&element, 0, sizeof(element));
 	element.hidden = flow->hidden;
 	if (flow->overflow) {
-		--flow->overflow;
+		int rule = tag_rule(name);
+
+		if (rule < 0 || !(tag_rules[rule].kind & OPEN_OPTIONAL))
+			--flow->overflow;
 		return element;
 	}
 	while (depth) {
-		--depth;
-		if (same_name(flow->elements[depth].name, name)) {
-			element = flow->elements[depth];
+		const struct open_element *entry = &flow->elements[--depth];
+		struct palm_slice open;
+
+		open.start = flow->source + entry->name;
+		open.length = entry->length;
+		if (same_name(open, name)) {
+			element.name = name;
+			element.style.display = entry->style & STYLE_DISPLAY;
+			element.hidden = (entry->style & STYLE_HIDDEN) != 0;
+			flow->depth = depth;
+			restore_style(flow);
 			break;
 		}
-	}
-	if (element.name.length) {
-		flow->depth = depth;
-		restore_style(flow);
 	}
 	return element;
 }
@@ -1115,24 +1391,21 @@ static const char *tag(struct flow *flow, const char *start, const char *end)
 	name.length = position - name.start;
 	if (!name.length && (position == end || (*position != '!' && *position != '?')))
 		return NULL;
-	stop = tag_end(position, end);
+	stop = tag_end(position, end, &flow->tag_scan);
 	if (!stop)
 		return NULL;
 	next = stop + 1;
 	if (!closing && (equal(name, "button") || equal(name, "textarea") || equal(name, "select"))) {
 		const char *close = element_end(next, end, name);
+		int hidden = flow->hidden;
 
-		if (flow->form) {
-			int hidden = flow->hidden;
-
-			if (css)
-				flow->hidden = styled_element(flow, name, position, stop).hidden;
-			if (equal(name, "select"))
-				select_control(flow, position, stop, next, close);
-			else
-				text_control(flow, name, position, stop, next, close);
-			flow->hidden = hidden;
-		}
+		if (css)
+			flow->hidden = styled_element(flow, name, position, stop).hidden;
+		if (equal(name, "select"))
+			select_control(flow, position, stop, next, close);
+		else
+			text_control(flow, name, position, stop, next, close);
+		flow->hidden = hidden;
 		return close;
 	}
 	if (!closing && (equal(name, "script") || equal(name, "style") ||
@@ -1159,18 +1432,15 @@ static const char *tag(struct flow *flow, const char *start, const char *end)
 		if (closing) {
 			styled = close_style(flow, name);
 		} else {
+			close_implied(flow, name);
 			styled = styled_element(flow, name, position, stop);
 			temporary_style = void_element(name) || stop[-1] == '/';
-			if (!temporary_style) {
-				if (flow->depth < ELEMENT_LIMIT)
-					flow->elements[flow->depth++] = styled;
-				else
-					++flow->overflow;
-			}
+			if (!temporary_style)
+				open_style(flow, &styled);
 			if (styled.hidden) {
 				if (!temporary_style)
 					flow->hidden = 1;
-				if (flow->form && equal(name, "input")) {
+				if (equal(name, "input")) {
 					int hidden = flow->hidden;
 
 					flow->hidden = 1;
@@ -1223,7 +1493,7 @@ static const char *tag(struct flow *flow, const char *start, const char *end)
 		anchor(flow, id);
 	}
 	if (equal(name, "a")) {
-		flow->link = closing ? 0 : new_link(page, attribute(position, stop, "href"));
+		flow->link = closing ? 0 : new_link(flow, attribute(position, stop, "href"));
 	} else if (!closing && equal(name, "li")) {
 		put(flow, '*');
 		put(flow, ' ');
@@ -1285,6 +1555,7 @@ struct palm_sheets *palm_sheets_collect(const char *source, unsigned int length,
 	struct palm_sheets *sheets;
 	const char *end = source + length;
 	const char *pos = source;
+	int scan = 0;
 
 	if (!(options & PALM_READER_STYLES) || !length)
 		return NULL;
@@ -1312,7 +1583,7 @@ struct palm_sheets *palm_sheets_collect(const char *source, unsigned int length,
 		if (!name.length)
 			continue;
 		attrs = pos;
-		stop = tag_end(pos, end);
+		stop = tag_end(pos, end, &scan);
 		if (!stop)
 			break;
 		pos = stop + 1;
@@ -1399,7 +1670,8 @@ static unsigned long page_buffer_size(unsigned long source_size)
 {
 	unsigned long size = source_size + source_size / 3 + 256;
 
-	return size < PAGE_BUFFER_LIMIT ? size : PAGE_BUFFER_LIMIT;
+	/* The records at the end of the cells need an even size. */
+	return size < PAGE_BUFFER_LIMIT ? size + (size & 1) : PAGE_BUFFER_LIMIT;
 }
 
 unsigned int palm_page_source_limit(unsigned long free_bytes, unsigned long largest_chunk)
@@ -1429,13 +1701,35 @@ struct palm_page *palm_page_render_width(const char *source, unsigned int length
 	return palm_page_render(source, length, widths, widths, pixels, is_html, 0, NULL);
 }
 
+static void *shrink(void *block, unsigned int size)
+{
+	void *smaller = realloc(block, size ? size : 1);
+
+	return smaller ? smaller : block;
+}
+
+/* Close the gap in each buffer and give the rest back. */
+static void trim_page(struct palm_page *page)
+{
+	unsigned int records = page->record_count * sizeof(struct record);
+	unsigned int cells = page->used + (page->used & 1);
+
+	memmove(page->text + page->used, page->text + page->text_size - page->strings_used,
+		page->strings_used);
+	page->text_size = page->used + page->strings_used;
+	page->text = shrink(page->text, page->text_size);
+	memmove(page->cells + cells, page->cells + page->cells_size - records, records);
+	page->cells_size = cells + records;
+	page->cells = shrink(page->cells, page->cells_size);
+}
+
 struct palm_page *palm_page_render(const char *source, unsigned int length,
 				   const unsigned char *widths, const unsigned char *bold_widths,
 				   unsigned int pixels, int is_html, unsigned int options,
 				   const struct palm_sheets *sheets)
 {
 	struct palm_page *page;
-	struct flow flow = { 0 };
+	struct flow *flow;
 	struct palm_css *css = NULL;
 	const char *end, *position = source;
 	unsigned int i;
@@ -1443,12 +1737,14 @@ struct palm_page *palm_page_render(const char *source, unsigned int length,
 	if (!source || length > PALM_PAGE_SOURCE_LIMIT || !widths || !pixels)
 		return NULL;
 	page = calloc(1, sizeof(*page));
-	if (!page)
-		return NULL;
-	page->capacity = page_buffer_size(length);
-	page->text = malloc(page->capacity);
-	page->cells = malloc(page->capacity);
-	if (!page->text || !page->cells) {
+	flow = calloc(1, sizeof(*flow));
+	if (page) {
+		page->text_size = page->cells_size = page_buffer_size(length);
+		page->text = malloc(page->text_size);
+		page->cells = malloc(page->cells_size);
+	}
+	if (!page || !flow || !page->text || !page->cells) {
+		free(flow);
 		palm_page_free(page);
 		return NULL;
 	}
@@ -1457,40 +1753,42 @@ struct palm_page *palm_page_render(const char *source, unsigned int length,
 		for (i = 0; i < sheets->count; ++i)
 			palm_css_parse(css, sheets->sheets[i].source);
 	}
-	page->strings_used = 1;
-	flow.page = page;
-	flow.glyph_widths = widths;
-	flow.bold_widths = bold_widths ? bold_widths : widths;
-	flow.pixels = pixels;
-	flow.preformatted = !is_html;
-	flow.options = options;
-	flow.css = css;
+	flow->page = page;
+	flow->source = source;
+	flow->glyph_widths = widths;
+	flow->bold_widths = bold_widths ? bold_widths : widths;
+	flow->pixels = pixels;
+	flow->preformatted = !is_html;
+	flow->options = options;
+	flow->css = css;
 	end = source + length;
 	while (position < end && !page->truncated) {
 		if (is_html && *position == '<') {
-			const char *next = tag(&flow, position, end);
+			const char *next = tag(flow, position, end);
 
 			if (next) {
 				position = next;
 				continue;
 			}
 		}
-		if (flow.hidden)
+		if (flow->hidden)
 			++position;
 		else
-			put_text(&flow, character(&position, end, is_html));
+			put_text(flow, character(&position, end, is_html));
 	}
-	if (!page->truncated && flow.form)
-		finish_form(&flow);
-	if (!page->truncated && flow.width)
-		append_line(&flow, flow.width);
+	if (!page->truncated && flow->form)
+		finish_form(flow);
+	if (!page->truncated && flow->width)
+		append_line(flow, flow->width);
 	palm_css_free(css);
+	free(flow);
+	trim_page(page);
 	return page;
 }
 
 const char *palm_page_image_url(const struct palm_page *page, unsigned int index)
 {
-	return page && index < page->image_count ? page->strings + page->images[index].url : NULL;
+	return page && index < page->image_count ? string(page, page->images[index].url) : NULL;
 }
 
 static const struct page_image *image_at(const struct palm_page *page, int row)
@@ -1534,9 +1832,12 @@ int palm_page_attach_image(struct palm_page *page, unsigned int index, void *ima
 		(page->line_count - row + 1) * sizeof(page->lines[0]));
 	for (i = row; i < row + rows; ++i)
 		page->lines[i] = page->lines[row + rows];
-	for (i = 0; i < (unsigned int)page->anchor_count; ++i)
-		if (page->anchors[i].row >= row)
-			page->anchors[i].row += rows;
+	for (i = 0; i < page->record_count; ++i) {
+		struct record *item = record(page, i);
+
+		if ((item->extra & RECORD_ANCHOR) && (item->extra & ~RECORD_ANCHOR) >= row)
+			item->extra += rows;
+	}
 	for (i = 0; i < page->image_count; ++i)
 		if (i != index && (page->images[i].row > row ||
 		    (page->images[i].row == row && i > index)))
@@ -1545,6 +1846,42 @@ int palm_page_attach_image(struct palm_page *page, unsigned int index, void *ima
 	entry->rows = rows;
 	entry->bitmap = image;
 	return 1;
+}
+
+/*
+ * Images add rows as they load. These two turn a row on screen into one that counts text
+ * only, and back. A row at an image stays at the image and not below it.
+ */
+int palm_page_text_row(const struct palm_page *page, int row, int *at_image)
+{
+	int text = row;
+	unsigned int i;
+
+	*at_image = row == 0;
+	for (i = 0; i < page->image_count; ++i) {
+		const struct page_image *image = &page->images[i];
+
+		if (row >= image->row + image->rows) {
+			text -= image->rows;
+		} else if (row >= image->row) {
+			text -= row - image->row;
+			*at_image = 1;
+		}
+	}
+	return text;
+}
+
+int palm_page_shown_row(const struct palm_page *page, int row, int at_image)
+{
+	unsigned int i;
+
+	for (i = 0; i < page->image_count; ++i) {
+		const struct page_image *image = &page->images[i];
+
+		if (image->rows && (image->row < row || (image->row == row && !at_image)))
+			row += image->rows;
+	}
+	return row;
 }
 
 void palm_page_set_source(struct palm_page *page, char *source, unsigned int length)
@@ -1577,6 +1914,9 @@ void palm_page_free(struct palm_page *page)
 		if (page->forms) {
 			for (i = 0; i < page->forms->control_count; ++i)
 				erase_edit(&page->forms->controls[i]);
+			free(page->forms->forms);
+			free(page->forms->controls);
+			free(page->forms->choices);
 			free(page->forms);
 		}
 		free(page->source);
@@ -1610,40 +1950,52 @@ const char *palm_page_line(const struct palm_page *page, int row, int *length)
 	return page->text + page->lines[row];
 }
 
-static const struct link *page_link(const struct palm_page *page, int row, int column)
+static const struct record *page_link(const struct palm_page *page, int row, int column)
 {
-	int index, length;
+	unsigned int low = 0, high = page->record_count, offset;
+	int length;
 	const struct page_image *image = image_at(page, row);
 
 	if (image && column == 0)
-		index = image->link;
-	else if (palm_page_line(page, row, &length) && column >= 0 && column < length)
-		index = page->cells[page->lines[row] + column] & CELL_LINK;
-	else
+		return image->link ? record(page, image->link - 1) : NULL;
+	if (!palm_page_line(page, row, &length) || column < 0 || column >= length)
 		return NULL;
-	return index ? &page->links[index - 1] : NULL;
+	offset = page->lines[row] + column;
+	if (!(page->cells[offset] & CELL_LINK))
+		return NULL;
+	while (low < high) {
+		unsigned int middle = low + (high - low) / 2;
+
+		if (record(page, middle)->start <= offset)
+			low = middle + 1;
+		else
+			high = middle;
+	}
+	while (low && (record(page, low - 1)->extra & RECORD_ANCHOR))
+		--low;
+	return low ? record(page, low - 1) : NULL;
 }
 
 const char *palm_page_link(const struct palm_page *page, int row, int column,
 			   const char **field)
 {
-	const struct link *link = page_link(page, row, column);
+	const struct record *link = page_link(page, row, column);
 
 	*field = NULL;
-	if (link && link->control) {
-		const struct form_control *item = &page->forms->controls[link->control - 1];
+	if (link && link->extra) {
+		const struct form_control *item = &page->forms->controls[link->extra - 1];
 
 		if (item->type == PALM_FORM_TEXT && item->name)
-			*field = page->strings + item->name;
+			*field = string(page, item->name);
 	}
-	return link ? page->strings + link->target : NULL;
+	return link ? string(page, link->text) : NULL;
 }
 
 int palm_page_control(const struct palm_page *page, int row, int column)
 {
-	const struct link *link = page_link(page, row, column);
+	const struct record *link = page_link(page, row, column);
 
-	return link && link->control ? link->control - 1 : -1;
+	return link && link->extra ? link->extra - 1 : -1;
 }
 
 enum palm_form_kind palm_page_control_kind(const struct palm_page *page, int control)
@@ -1671,27 +2023,8 @@ static const char *control_value(const struct palm_page *page, const struct form
 	if (control->edit)
 		return control->edit;
 	if (control->type == PALM_FORM_SELECT && control->choice_count)
-		return page->strings + page->forms->choices[control->first_choice + control->choice].value;
-	return page->strings + control->value;
-}
-
-static void field_glyphs(const char *value, char *text, unsigned int capacity)
-{
-	const char *end = value + strlen(value);
-
-	while (value < end && capacity > 1) {
-		unsigned long code = character(&value, end, 0);
-
-		*text++ = code == '\r' || code == '\n' || code == '\t' ? code : glyph(code);
-		--capacity;
-	}
-	if (capacity)
-		*text = 0;
-}
-
-void palm_page_control_text(const struct palm_page *page, int control, char *text, unsigned int capacity)
-{
-	field_glyphs(control_value(page, &page->forms->controls[control]), text, capacity);
+		return string(page, page->forms->choices[control->first_choice + control->choice].value);
+	return string(page, control->value);
 }
 
 unsigned int palm_form_glyph_utf8(unsigned char letter, char output[3])
@@ -1709,6 +2042,52 @@ unsigned int palm_form_glyph_utf8(unsigned char letter, char output[3])
 	return utf8(code, output);
 }
 
+static unsigned char field_glyph(unsigned long code)
+{
+	return code == '\r' || code == '\n' || code == '\t' ? code : glyph(code);
+}
+
+/* Return 0 when the text doesn't hold all of the value. */
+static int field_glyphs(const char *value, char *text, unsigned int capacity)
+{
+	const char *end = value + strlen(value);
+	int whole = 1;
+
+	while (value < end && capacity > 1) {
+		const char *start = value;
+		unsigned char letter = field_glyph(character(&value, end, 0));
+		char bytes[3];
+		unsigned int length = palm_form_glyph_utf8(letter, bytes);
+
+		if (length != (unsigned int)(value - start) || memcmp(start, bytes, length))
+			whole = 0;
+		*text++ = letter;
+		--capacity;
+	}
+	if (capacity)
+		*text = 0;
+	return whole && value == end;
+}
+
+int palm_page_control_text(const struct palm_page *page, int control, char *text, unsigned int capacity)
+{
+	return field_glyphs(control_value(page, &page->forms->controls[control]), text, capacity);
+}
+
+/* True when the text is still what the editor showed for this value. */
+static int unchanged(const char *value, const char *text)
+{
+	const char *end = value + strlen(value);
+	unsigned int count = 0;
+
+	while (value < end && count < PALM_FORM_EDIT_LIMIT) {
+		if ((unsigned char)*text++ != field_glyph(character(&value, end, 0)))
+			return 0;
+		++count;
+	}
+	return !*text;
+}
+
 int palm_page_control_edit(struct palm_page *page, int control, const char *text)
 {
 	struct form_control *item = &page->forms->controls[control];
@@ -1717,6 +2096,8 @@ int palm_page_control_edit(struct palm_page *page, int control, const char *text
 
 	if (length > PALM_FORM_EDIT_LIMIT || (item->flags & CONTROL_READONLY))
 		return 0;
+	if (item->type != PALM_FORM_PASSWORD && unchanged(control_value(page, item), text))
+		return 1;
 	encoded = malloc(length * 3 + 1);
 	if (!encoded)
 		return 0;
@@ -1773,7 +2154,7 @@ void palm_page_control_option(const struct palm_page *page, int control, int cho
 	const struct form_control *item = &page->forms->controls[control];
 
 	if (choice >= 0 && choice < item->choice_count)
-		field_glyphs(page->strings + page->forms->choices[item->first_choice + choice].name, text, capacity);
+		field_glyphs(string(page, page->forms->choices[item->first_choice + choice].name), text, capacity);
 	else if (capacity)
 		*text = 0;
 }
@@ -1803,6 +2184,21 @@ void palm_page_form_reset(struct palm_page *page, int control)
 	}
 }
 
+int palm_page_edited(const struct palm_page *page)
+{
+	const struct page_forms *forms = page->forms;
+	unsigned int i;
+
+	for (i = 0; forms && i < forms->control_count; ++i) {
+		const struct form_control *item = &forms->controls[i];
+
+		if (item->edit || item->choice != item->default_choice ||
+		    !(item->flags & CONTROL_MARKED) != !(item->flags & CONTROL_DEFAULT))
+			return 1;
+	}
+	return 0;
+}
+
 const char *palm_page_form_action(const struct palm_page *page, int control,
 				 int *post, int *password, int *multipart)
 {
@@ -1812,7 +2208,8 @@ const char *palm_page_form_action(const struct palm_page *page, int control,
 	*post = form->post;
 	*password = form->password;
 	*multipart = form->multipart;
-	return form->unsupported || (submit->flags & CONTROL_OVERRIDE) ? NULL : page->strings + form->action;
+	return form->unsupported || !form->action || (submit->flags & CONTROL_OVERRIDE) ? NULL :
+	       string(page, form->action);
 }
 
 static int form_byte(char **out, const char *end, char value)
@@ -1865,7 +2262,7 @@ static int radio_marked(const struct palm_page *page, const struct form_control 
 
 		if (item->form == control->form && item->type == PALM_FORM_RADIO &&
 		    (item->flags & (CONTROL_ENABLED | CONTROL_MARKED)) == (CONTROL_ENABLED | CONTROL_MARKED) &&
-		    !strcmp(page->strings + item->name, page->strings + control->name))
+		    !strcmp(string(page, item->name), string(page, control->name)))
 			return 1;
 	}
 	return 0;
@@ -1873,6 +2270,8 @@ static int radio_marked(const struct palm_page *page, const struct form_control 
 
 static int form_control_included(const struct form_control *item, const struct form_control *submit)
 {
+	if (item->flags & CONTROL_PARTNER)
+		return item == submit + 1;
 	return item->form == submit->form && (item->flags & CONTROL_ENABLED) &&
 	       item->type != PALM_FORM_RESET && (item->type != PALM_FORM_SUBMIT || item == submit);
 }
@@ -1918,7 +2317,7 @@ int palm_page_form_field(const struct palm_page *page, int control, unsigned int
 		    ((item->type == PALM_FORM_CHECK || item->type == PALM_FORM_RADIO) &&
 		     !(item->flags & CONTROL_MARKED)) || (item->type == PALM_FORM_SELECT && !item->choice_count))
 			continue;
-		*name = page->strings + item->name;
+		*name = string(page, item->name);
 		*value = control_value(page, item);
 		*file = item->type == PALM_FORM_FILE;
 		return 1;
@@ -1978,20 +2377,21 @@ static int fragment_is(const char *encoded, const char *name)
 
 int palm_page_anchor(const struct palm_page *page, const char *fragment)
 {
-	int i;
+	unsigned int i;
 
 	if (!fragment || !*fragment)
 		return 0;
-	for (i = 0; i < page->anchor_count; ++i) {
-		const struct anchor *entry = &page->anchors[i];
+	for (i = 0; i < page->record_count; ++i) {
+		const struct record *entry = record(page, i);
+		int row = entry->extra & ~RECORD_ANCHOR;
 
-		if (fragment_is(fragment, page->strings + entry->name))
-			return entry->row < page->line_count ? entry->row : page->line_count - 1;
+		if ((entry->extra & RECORD_ANCHOR) && fragment_is(fragment, string(page, entry->text)))
+			return row < page->line_count ? row : page->line_count - 1;
 	}
 	return -1;
 }
 
 int palm_page_truncated(const struct palm_page *page)
 {
-	return page->truncated;
+	return page->truncated || page->incomplete;
 }

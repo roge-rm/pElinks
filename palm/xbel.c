@@ -323,6 +323,7 @@ struct import_batch {
 	struct palm_bookmark *entries;
 	UInt16 count;
 	UInt16 capacity;
+	UInt16 skipped;
 };
 
 static Boolean valid_url(const Char *url)
@@ -352,11 +353,13 @@ static void import_bookmark(struct import_batch *batch, const struct xml_value *
 	UInt16 index;
 	struct palm_bookmark *record;
 
-	if (url->truncated || !valid_url(url->text) || batch->count >= batch->capacity)
-		return;
 	for (index = 0; index < batch->count; ++index)
-		if (!StrCompare(batch->entries[index].url, url->text))
+		if (!url->truncated && !StrCompare(batch->entries[index].url, url->text))
 			return;
+	if (url->truncated || !valid_url(url->text) || batch->count >= batch->capacity) {
+		++batch->skipped;
+		return;
+	}
 	record = &batch->entries[batch->count++];
 	StrCopy(record->url, url->text);
 	StrCopy(record->title, title->text);
@@ -465,14 +468,14 @@ static int parse_xbel(const char *p, struct import_batch *batch)
 
 
 Boolean palm_xbel_import(const Char *path, struct palm_bookmark *entries, UInt16 capacity,
-			 UInt16 *count, UInt16 *added, const Char **error)
+			 UInt16 *count, UInt16 *added, UInt16 *skipped, const Char **error)
 {
 	struct import_batch batch;
 	Char *data;
 	UInt16 size, original = *count;
 	Boolean valid;
 
-	*added = 0;
+	*added = *skipped = 0;
 	if (capacity == 0 || original > capacity || capacity > 64) {
 		*error = "Invalid bookmark list.";
 		return false;
@@ -489,10 +492,12 @@ Boolean palm_xbel_import(const Char *path, struct palm_bookmark *entries, UInt16
 	MemMove(batch.entries, entries, (UInt32)original * sizeof(*entries));
 	batch.count = original;
 	batch.capacity = capacity;
+	batch.skipped = 0;
 	valid = !span_find(data, data + size, '\0') && parse_xbel(data, &batch);
 	MemPtrFree(data);
 	if (valid) {
 		*added = batch.count - original;
+		*skipped = batch.skipped;
 		MemMove(entries + original, batch.entries + original, (UInt32)*added * sizeof(*entries));
 		*count = batch.count;
 	} else {

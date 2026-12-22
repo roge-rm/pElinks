@@ -7,12 +7,12 @@
 
 #include "cookie.h"
 
-#define COOKIE_COUNT 8
-#define COOKIE_BUDGET 4096U
+#define COOKIE_COUNT 24
+#define COOKIE_BUDGET 8192U
 #define HOST_SIZE 254
 #define PATH_SIZE 128
 #define NAME_SIZE 64
-#define VALUE_SIZE 256
+#define VALUE_SIZE 1025
 #define LAST_TIME 0xffffffffUL
 #define COOKIE_VERSION 1
 
@@ -321,6 +321,16 @@ static int valid_parts(const struct cookie_parts *cookie)
 		((cookie->flags & COOKIE_SECURE) && cookie->path_length == 1));
 }
 
+/* A parent domain ends at a dot in the host. IP addresses have no parent. */
+static int parent_domain(const struct cookie_parts *cookie, const char *domain, unsigned int length)
+{
+	unsigned int start = cookie->host_length - length;
+
+	return length < cookie->host_length && cookie->host[start - 1] == '.' &&
+	       !digit(cookie->host[cookie->host_length - 1]) &&
+	       insensitive(domain, cookie->host + start, length);
+}
+
 static int parse_cookie(struct cookie_parts *cookie, const char *source,
 			int secure, const char *path, unsigned int path_length, unsigned long now)
 {
@@ -356,8 +366,10 @@ static int parse_cookie(struct cookie_parts *cookie, const char *source,
 			explicit_domain = 1;
 			if (value < value_end && *value == '.')
 				++value;
-			if (value_end - value != cookie->host_length ||
-			    !insensitive(value, cookie->host, cookie->host_length))
+			/* A cookie for a parent domain stays with the host that set it. */
+			if (value < value_end && !parent_domain(cookie, value, value_end - value) &&
+			    (value_end - value != cookie->host_length ||
+			     !insensitive(value, cookie->host, cookie->host_length)))
 				return 0;
 		} else if (same(pos, name_end, "path") && value < value_end && *value == '/') {
 			explicit_path = 1;
@@ -427,6 +439,17 @@ static void expire(unsigned long now)
 	}
 }
 
+/* Make room from the same host first, then from the oldest cookie. */
+static void evict(const char *host, unsigned int length)
+{
+	unsigned int i;
+
+	for (i = 0; i < count; ++i)
+		if (host_matches(jar[i], host, length))
+			break;
+	remove_cookie(i < count ? i : 0);
+}
+
 static unsigned short copy_part(char *dest, unsigned short at, const char *source, unsigned int length)
 {
 	memcpy(dest + at, source, length);
@@ -474,7 +497,7 @@ static void retain(const struct cookie_parts *parts, int secure, unsigned long n
 	if (original < count)
 		remove_cookie(original);
 	while (count == COOKIE_COUNT || size + used > COOKIE_BUDGET)
-		remove_cookie(0);
+		evict(parts->host, parts->host_length);
 	jar[count++] = cookie;
 	used += size;
 	dirty = 1;

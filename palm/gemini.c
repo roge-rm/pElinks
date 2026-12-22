@@ -211,20 +211,129 @@ Char *palm_gemtext_to_html(const Char *text, UInt16 length, UInt16 capacity, UIn
 
 #ifdef PALM_OS5
 #include "arm/bridge.h"
+#include "cookie.h"
+#include "resources.h"
 
 #define PIN_DB_NAME "pElinks Gemini Pins"
 #define PIN_DB_TYPE 'plGP'
 #define PIN_CREATOR 'pEln'
 #define PIN_COUNT_MAX 32
 #define PIN_HOST_SIZE 256
+#define PIN_NONE 0xffff
+#define UNIX_EPOCH 2082844800UL
+#define SITE_SIZE 72
 
+/* Pins saved before the expiry was added end at the fingerprint. */
 struct gemini_pin {
 	Char host[PIN_HOST_SIZE];
 	UInt8 port[2];
 	UInt8 fingerprint[ARM_FINGERPRINT_SIZE];
+	UInt8 expiry[ARM_EXPIRY_SIZE];
 };
 
-enum pin_result { PIN_OK, PIN_UNAVAILABLE, PIN_CHANGED, PIN_FULL };
+#define OLD_PIN_SIZE (sizeof(struct gemini_pin) - ARM_EXPIRY_SIZE)
+
+static Boolean read_pin(DmOpenRef db, UInt16 index, struct gemini_pin *pin)
+{
+	MemHandle handle = DmQueryRecord(db, index);
+	UInt32 size;
+	MemPtr data;
+
+	if (!handle)
+		return false;
+	size = MemHandleSize(handle);
+	if (size != sizeof(*pin) && size != OLD_PIN_SIZE)
+		return false;
+	data = MemHandleLock(handle);
+	if (!data)
+		return false;
+	MemSet(pin, sizeof(*pin), 0);
+	MemMove(pin, data, size);
+	MemHandleUnlock(handle);
+	pin->host[PIN_HOST_SIZE - 1] = 0;
+	return true;
+}
+
+static Boolean append_pin(DmOpenRef db, const struct gemini_pin *pin)
+{
+	UInt16 index = dmMaxRecordIndex;
+	MemHandle handle = DmNewRecord(db, &index, sizeof(*pin));
+	MemPtr data;
+	Boolean saved = false;
+
+	if (!handle)
+		return false;
+	data = MemHandleLock(handle);
+	if (data) {
+		saved = DmWrite(data, 0, pin, sizeof(*pin)) == errNone;
+		MemHandleUnlock(handle);
+	}
+	if (DmReleaseRecord(db, index, saved) != errNone)
+		saved = false;
+	if (!saved)
+		DmRemoveRecord(db, index);
+	return saved;
+}
+
+/* Keep the end of a long host, which says whose site it is. */
+static void site_name(const struct gemini_pin *pin, Char site[SITE_SIZE])
+{
+	UInt16 length = StrLen(pin->host), room = SITE_SIZE - 10;
+
+	site[0] = 0;
+	if (length > room)
+		StrCopy(site, "...");
+	StrCat(site, length > room ? pin->host + length - room : pin->host);
+	StrPrintF(site + StrLen(site), ":%u", (UInt16)(pin->port[0] << 8 | pin->port[1]));
+}
+
+static const Char *expiry_note(const struct gemini_pin *pin)
+{
+	UInt32 now = palm_cookie_now();
+	UInt32 expiry = (UInt32)pin->expiry[0] << 24 | (UInt32)pin->expiry[1] << 16 |
+			(UInt32)pin->expiry[2] << 8 | pin->expiry[3];
+
+	if (!expiry || now < UNIX_EPOCH)
+		return " ";
+	return expiry < now - UNIX_EPOCH ? "The saved one has expired. " : "The saved one has not expired. ";
+}
+
+/* Records are kept in the order they were saved, oldest first. */
+static const Char *check_pin(DmOpenRef db, const struct gemini_pin *key, struct gemini_pin *saved)
+{
+	static const Char unavailable[] = "Could not save Gemini trust.";
+	UInt16 count = DmNumRecords(db), index, found = PIN_NONE;
+	Char site[SITE_SIZE], oldest[SITE_SIZE];
+
+	for (index = 0; index < count; ++index) {
+		if (!read_pin(db, index, saved))
+			return unavailable;
+		if (!StrCompare(saved->host, key->host) && !MemCmp(saved->port, key->port, sizeof(key->port)))
+			found = index;
+	}
+	site_name(key, site);
+	if (found != PIN_NONE) {
+		if (!read_pin(db, found, saved))
+			return unavailable;
+		if (!MemCmp(saved->fingerprint, key->fingerprint, sizeof(key->fingerprint)))
+			return NULL;
+		if (FrmCustomAlert(GeminiChangedAlert, site, expiry_note(saved), " ") != 0)
+			return "The Gemini certificate changed.";
+	} else if (count >= PIN_COUNT_MAX) {
+		if (!read_pin(db, 0, saved))
+			return unavailable;
+		site_name(saved, oldest);
+		if (FrmCustomAlert(GeminiFullAlert, oldest, site, " ") != 0)
+			return "Gemini trust list is full.";
+		found = 0;
+	}
+	/* Save the new pin first so a failure keeps the old one. */
+	if (!append_pin(db, key))
+		return unavailable;
+	if (found != PIN_NONE)
+		DmRemoveRecord(db, found);
+	return NULL;
+}
 
 const Char *palm_gemini_authenticate(const Char *host, UInt16 port, const UInt8 *fingerprint)
 {
@@ -232,22 +341,12 @@ const Char *palm_gemini_authenticate(const Char *host, UInt16 port, const UInt8 
 	LocalID id = DmFindDatabase(0, PIN_DB_NAME);
 	DmOpenRef db;
 	UInt32 type = 0, creator = 0;
-	struct gemini_pin key;
-	UInt16 count, index;
-	enum pin_result result = PIN_UNAVAILABLE;
+	struct gemini_pin *key;
+	const Char *error;
+	UInt16 index;
 
-	if (!*host || StrLen(host) >= sizeof(key.host))
+	if (!*host || StrLen(host) >= PIN_HOST_SIZE)
 		return unavailable;
-	MemSet(&key, sizeof(key), 0);
-	for (index = 0; host[index]; ++index) {
-		Char c = host[index];
-
-		key.host[index] = c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
-	}
-	key.port[0] = port >> 8;
-	key.port[1] = port;
-	MemMove(key.fingerprint, fingerprint, sizeof(key.fingerprint));
-
 	if (!id) {
 		if (DmCreateDatabase(0, PIN_DB_NAME, PIN_CREATOR, PIN_DB_TYPE, false) != errNone)
 			return unavailable;
@@ -257,64 +356,29 @@ const Char *palm_gemini_authenticate(const Char *host, UInt16 port, const UInt8 
 				  NULL, NULL, &type, &creator) != errNone ||
 	    type != PIN_DB_TYPE || creator != PIN_CREATOR)
 		return unavailable;
+	/* One for this server and one to read saved pins into. */
+	key = MemPtrNew(2 * sizeof(*key));
+	if (!key)
+		return unavailable;
+	MemSet(key, 2 * sizeof(*key), 0);
+	for (index = 0; host[index]; ++index) {
+		Char c = host[index];
+
+		key->host[index] = c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+	}
+	key->port[0] = port >> 8;
+	key->port[1] = port;
+	MemMove(key->fingerprint, fingerprint, ARM_FINGERPRINT_SIZE);
+	MemMove(key->expiry, fingerprint + ARM_FINGERPRINT_SIZE, ARM_EXPIRY_SIZE);
 	db = DmOpenDatabase(0, id, dmModeReadWrite);
-	if (!db)
-		return unavailable;
-
-	count = DmNumRecords(db);
-	if (count > PIN_COUNT_MAX)
-		goto done;
-	for (index = 0; index < count; ++index) {
-		MemHandle handle = DmQueryRecord(db, index);
-		const struct gemini_pin *pin;
-		Boolean matches;
-
-		if (!handle || MemHandleSize(handle) != sizeof(*pin))
-			goto done;
-		pin = MemHandleLock(handle);
-		if (!pin)
-			goto done;
-		matches = !MemCmp(pin->host, key.host, sizeof(key.host)) &&
-			  !MemCmp(pin->port, key.port, sizeof(key.port));
-		if (matches) {
-			if (MemCmp(pin->fingerprint, fingerprint, sizeof(key.fingerprint)))
-				result = PIN_CHANGED;
-			else
-				result = PIN_OK;
-		}
-		MemHandleUnlock(handle);
-		if (matches)
-			goto done;
+	error = unavailable;
+	if (db) {
+		error = check_pin(db, key, key + 1);
+		if (DmCloseDatabase(db) != errNone)
+			error = unavailable;
 	}
-
-	if (count == PIN_COUNT_MAX) {
-		result = PIN_FULL;
-	} else {
-		MemHandle handle = DmNewRecord(db, &index, sizeof(key));
-		MemPtr pin;
-
-		if (!handle)
-			goto done;
-		pin = MemHandleLock(handle);
-		if (pin) {
-			if (DmWrite(pin, 0, &key, sizeof(key)) == errNone)
-				result = PIN_OK;
-			MemHandleUnlock(handle);
-		}
-		if (DmReleaseRecord(db, index, result == PIN_OK) != errNone)
-			result = PIN_UNAVAILABLE;
-		if (result != PIN_OK)
-			DmRemoveRecord(db, index);
-	}
-done:
-	if (DmCloseDatabase(db) != errNone)
-		return unavailable;
-	switch (result) {
-	case PIN_OK: return NULL;
-	case PIN_CHANGED: return "The Gemini certificate changed.";
-	case PIN_FULL: return "Gemini trust list is full.";
-	default: return unavailable;
-	}
+	MemPtrFree(key);
+	return error;
 }
 
 Boolean palm_gemini_forget_pins(void)

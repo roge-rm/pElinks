@@ -63,6 +63,11 @@ static const UInt8 *gzip_stream(const UInt8 *header, const UInt8 *trailer)
 	return stream < trailer ? stream : NULL;
 }
 
+UInt32 palm_gunzip_size(const Char *bytes, UInt16 length)
+{
+	return length < 18 ? 0 : little32((const UInt8 *)bytes + length - 4);
+}
+
 Char *palm_gunzip(const Char *bytes, UInt16 length, UInt16 limit, UInt16 *size)
 {
 	const UInt8 *header = (const UInt8 *)bytes;

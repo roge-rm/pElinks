@@ -16,6 +16,8 @@ struct arm_tls {
 	NativeFn *entry;
 	DmOpenRef roots;
 	const Char *error;
+	Boolean *low_memory;
+	Boolean no_room;
 	UInt32 heap_used;
 	UInt16 netlib;
 	NetSocketRef socket;
@@ -156,8 +158,10 @@ static const Char *load_image(struct arm_tls *state)
 	state->image_size = image_size + bss + 7;
 	state->image = MemChunkNew(0, state->image_size,
 				   memNewChunkFlagNonMovable | ARM_CHUNK_LARGE);
-	if (!state->image)
+	if (!state->image) {
+		*state->low_memory = true;
 		return "Not enough memory for TLS.";
+	}
 	image = (UInt8 *)(((UInt32)state->image + 7) & ~7UL);
 	for (id = 1; id <= pieces; ++id) {
 		UInt32 bytes = copy_resource('armc', id, image + offset, image_size - offset);
@@ -295,6 +299,23 @@ done:
 	return status;
 }
 
+static Int32 device_details(UInt8 *output)
+{
+	UInt32 clock[2];
+	UInt8 *serial = NULL;
+	UInt16 size = 0;
+
+	clock[0] = TimGetSeconds();
+	clock[1] = TimGetTicks();
+	MemMove(output, clock, sizeof(clock));
+	if (SysGetROMToken(0, sysROMTokenSnum, &serial, &size) == errNone && serial) {
+		if (size > ARM_DEVICE_SIZE - sizeof(clock))
+			size = ARM_DEVICE_SIZE - sizeof(clock);
+		MemMove(output + sizeof(clock), serial, size);
+	}
+	return ARM_READY;
+}
+
 static Int32 socket_io(struct arm_tls *state, Boolean sending, void *buffer, UInt32 size)
 {
 	Int32 slice = SysTicksPerSecond() / 10;
@@ -326,8 +347,10 @@ static UInt32 allocate(struct arm_tls *state, UInt32 size)
 	    size + sizeof(*header) + 7 > TLS_HEAP_LIMIT - state->heap_used)
 		return 0;
 	raw = MemPtrNew(size + sizeof(*header) + 7);
-	if (!raw)
+	if (!raw) {
+		state->no_room = true;
 		return 0;
+	}
 	buffer = (UInt8 *)(((UInt32)raw + sizeof(*header) + 7) & ~7UL);
 	header = (struct allocation *)buffer - 1;
 	header->raw = raw;
@@ -369,6 +392,8 @@ static UInt32 native_callback(UInt32 operation, UInt32 first, UInt32 second)
 	case ARM_SEED_READ:
 	case ARM_SEED_SAVE:
 		return seed_record(operation == ARM_SEED_SAVE, (UInt8 *)first);
+	case ARM_DEVICE:
+		return device_details((UInt8 *)first);
 	}
 	return ARM_FAILED;
 }
@@ -414,6 +439,14 @@ static const Char *explain(Int32 status)
 	}
 }
 
+static const Char *failure(struct arm_tls *state, Int32 status)
+{
+	/* Mbed TLS doesn't always say that memory was the cause. */
+	if (state->no_room && (status == ARM_NO_MEMORY || status == ARM_FAILED))
+		*state->low_memory = true;
+	return explain(status);
+}
+
 static void close_tls(void *data)
 {
 	struct arm_tls *state = data;
@@ -430,7 +463,7 @@ static void close_tls(void *data)
 }
 
 static void *open_connection(UInt16 netlib, NetSocketRef socket, const Char *host, UInt16 port,
-			     Boolean gemini, const Char **error)
+			     Boolean gemini, const Char **error, Boolean *low_memory)
 {
 	struct arm_tls *state;
 	Int32 result;
@@ -446,6 +479,7 @@ static void *open_connection(UInt16 netlib, NetSocketRef socket, const Char *hos
 	state = MemPtrNew(sizeof(*state));
 	if (!state) {
 		*error = "Not enough memory for TLS.";
+		*low_memory = true;
 		return NULL;
 	}
 	MemSet(state, sizeof(*state), 0);
@@ -453,6 +487,7 @@ static void *open_connection(UInt16 netlib, NetSocketRef socket, const Char *hos
 	state->socket = socket;
 	state->port = port;
 	state->gemini = gemini;
+	state->low_memory = low_memory;
 	StrCopy(state->host, host);
 	if (!gemini && !open_roots(state))
 		*error = explain(ARM_BAD_CA_BUNDLE);
@@ -462,22 +497,22 @@ static void *open_connection(UInt16 netlib, NetSocketRef socket, const Char *hos
 		result = native_call(state, gemini ? ARM_OPEN_GEMINI : ARM_OPEN, host, 0);
 		if (result == ARM_READY)
 			return state;
-		*error = explain(result);
+		*error = failure(state, result);
 	}
 	close_tls(state);
 	return NULL;
 }
 
 static void *open_tls(UInt16 netlib, NetSocketRef socket, const Char *host, UInt16 port,
-		      const Char **error)
+		      const Char **error, Boolean *low_memory)
 {
-	return open_connection(netlib, socket, host, port, false, error);
+	return open_connection(netlib, socket, host, port, false, error, low_memory);
 }
 
 static void *open_gemini(UInt16 netlib, NetSocketRef socket, const Char *host, UInt16 port,
-			 const Char **error)
+			 const Char **error, Boolean *low_memory)
 {
-	return open_connection(netlib, socket, host, port, true, error);
+	return open_connection(netlib, socket, host, port, true, error, low_memory);
 }
 
 static Int16 step_tls(void *data)
@@ -488,7 +523,7 @@ static Int16 step_tls(void *data)
 	if (result == ARM_AGAIN)
 		return 0;
 	if (result == ARM_READY) {
-		UInt8 fingerprint[ARM_FINGERPRINT_SIZE];
+		UInt8 fingerprint[ARM_FINGERPRINT_SIZE + ARM_EXPIRY_SIZE];
 
 		if (!state->gemini)
 			return 1;
@@ -498,7 +533,7 @@ static Int16 step_tls(void *data)
 			return state->error ? -1 : 1;
 		}
 	}
-	state->error = explain(result);
+	state->error = failure(state, result);
 	return -1;
 }
 
@@ -508,8 +543,8 @@ static Int16 tls_io(struct arm_tls *state, Boolean sending, const void *buffer, 
 
 	if (result >= 0 || result == ARM_AGAIN)
 		return result;
-	state->error = explain(result);
-	return -1;
+	state->error = failure(state, result);
+	return result == ARM_TRUNCATED ? PALM_IO_TRUNCATED : PALM_IO_ERROR;
 }
 
 static Int16 read_tls(void *data, void *buffer, UInt16 len)

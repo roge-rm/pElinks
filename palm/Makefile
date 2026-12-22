@@ -23,7 +23,7 @@ include palm/pollen.mk
 -include palm/reader.mk
 
 PALM_SOURCES = palm/pElinks.c palm/http.c palm/reader.c palm/gopher.c palm/local.c palm/xbel.c palm/cookie.c palm/download.c palm/secret.c palm/gzip.c $(PALM_POLLEN_SOURCES) $(PALM_READER_SOURCES)
-PALM_HEADERS = version.h $(wildcard palm/*.h) $(PALM_POLLEN_HEADERS) $(PALM_READER_HEADERS)
+PALM_HEADERS = version.h $(wildcard palm/*.h) palm/arm/bridge.h $(PALM_POLLEN_HEADERS) $(PALM_READER_HEADERS)
 PALM_ASSEMBLY = $(addprefix $(OUT)/raw/,$(notdir $(PALM_SOURCES:.c=.s)))
 PALM_OBJECTS = $(addprefix $(OUT)/obj/,$(notdir $(PALM_SOURCES:.c=.o)))
 

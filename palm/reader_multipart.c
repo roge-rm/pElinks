@@ -1,4 +1,5 @@
 #include "reader_multipart.h"
+#include "block.h"
 #include "local.h"
 #include "reader.h"
 
@@ -228,7 +229,7 @@ Boolean palm_form_multipart(const struct palm_page *page, int control, Char **bo
 		return false;
 	}
 	form.capacity = form.used;
-	form.data = MemPtrNew(form.capacity);
+	form.data = block_new(form.capacity);
 	if (!form.data) {
 		*error = "Not enough memory to send this form.";
 		return false;

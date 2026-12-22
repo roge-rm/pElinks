@@ -143,7 +143,7 @@ BEGIN
   BITMAP "stop-selected-2x.bmp" BPP 1 TRANSPARENTINDEX 1 DENSITY 144
 END
 
-FORM ID AddressForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID AddressOK
+FORM ID AddressForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID AddressCancel
 BEGIN
   TITLE "Open address"
   FIELD ID AddressField AT (6 20 141 26) USABLE EDITABLE MULTIPLELINES UNDERLINED MAXCHARS 511
@@ -152,7 +152,7 @@ BEGIN
   BUTTON "Cancel" ID AddressCancel AT (49 58 42 13)
 END
 
-FORM ID FindForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID FindOK
+FORM ID FindForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID FindCancel
 BEGIN
   TITLE "Find text"
   FIELD ID FindField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 63
@@ -161,7 +161,7 @@ BEGIN
   BUTTON "Cancel" ID FindCancel AT (49 49 42 13)
 END
 
-FORM ID BookmarksForm AT (3 37 154 119) MODAL USABLE DEFAULTBTNID BookmarksOpen
+FORM ID BookmarksForm AT (3 37 154 119) MODAL USABLE DEFAULTBTNID BookmarksCancel
 BEGIN
   TITLE "Bookmarks"
   LIST "" ID BookmarksList AT (6 18 142 76) VISIBLEITEMS 6
@@ -177,7 +177,7 @@ BEGIN
   BUTTONS "OK"
 END
 
-FORM ID SettingsForm AT (2 2 156 156) MODAL USABLE DEFAULTBTNID SettingsOK
+FORM ID SettingsForm AT (2 2 156 156) MODAL USABLE DEFAULTBTNID SettingsCancel
 BEGIN
   TITLE "Settings"
   LABEL "HTTPS" AUTOID AT (6 17)
@@ -203,7 +203,7 @@ BEGIN
   BUTTON "Cancel" ID SettingsCancel AT (48 138 45 13)
 END
 
-FORM ID HistoryForm AT (3 28 154 130) MODAL USABLE DEFAULTBTNID HistoryOpen
+FORM ID HistoryForm AT (3 28 154 130) MODAL USABLE DEFAULTBTNID HistoryCancel
 BEGIN
   TITLE "History"
   LIST "" ID HistoryList AT (6 18 142 87) VISIBLEITEMS 8
@@ -211,7 +211,7 @@ BEGIN
   BUTTON "Cancel" ID HistoryCancel AT (100 111 46 13)
 END
 
-FORM ID TabsForm AT (3 68 154 89) MODAL USABLE DEFAULTBTNID TabsOpen
+FORM ID TabsForm AT (3 68 154 89) MODAL USABLE DEFAULTBTNID TabsCancel
 BEGIN
   TITLE "Tabs"
   LIST "" ID TabsList AT (6 18 142 43) VISIBLEITEMS 4
@@ -219,7 +219,7 @@ BEGIN
   BUTTON "Cancel" ID TabsCancel AT (100 69 46 13)
 END
 
-FORM ID SaveForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID SaveOK
+FORM ID SaveForm AT (3 79 154 77) MODAL USABLE DEFAULTBTNID SaveCancel
 BEGIN
   TITLE "Save page to card"
   FIELD ID SaveField AT (6 20 141 26) USABLE EDITABLE MULTIPLELINES UNDERLINED MAXCHARS 511
@@ -228,7 +228,7 @@ BEGIN
   BUTTON "Cancel" ID SaveCancel AT (49 58 42 13)
 END
 
-FORM ID ProxyForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID ProxyOK
+FORM ID ProxyForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID ProxyCancel
 BEGIN
   TITLE "Proxy host:port"
   FIELD ID ProxyField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 127
@@ -237,7 +237,7 @@ BEGIN
   BUTTON "Cancel" ID ProxyCancel AT (49 49 42 13)
 END
 
-FORM ID InputForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID InputOK
+FORM ID InputForm AT (3 88 154 68) MODAL USABLE DEFAULTBTNID InputCancel
 BEGIN
   TITLE "Enter text"
   FIELD ID InputField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 127
@@ -246,7 +246,7 @@ BEGIN
   BUTTON "Cancel" ID InputCancel AT (58 49 42 13)
 END
 
-FORM ID WebTextForm AT (3 72 154 85) MODAL USABLE DEFAULTBTNID WebTextOK
+FORM ID WebTextForm AT (3 72 154 85) MODAL USABLE DEFAULTBTNID WebTextCancel
 BEGIN
   TITLE "Form text"
   FIELD ID WebTextField AT (6 20 141 38) USABLE EDITABLE MULTIPLELINES UNDERLINED MAXCHARS 128
@@ -255,7 +255,7 @@ BEGIN
   BUTTON "Cancel" ID WebTextCancel AT (49 64 42 13)
 END
 
-FORM ID WebChoiceForm AT (3 29 154 129) MODAL USABLE DEFAULTBTNID WebChoiceOK
+FORM ID WebChoiceForm AT (3 29 154 129) MODAL USABLE DEFAULTBTNID WebChoiceCancel
 BEGIN
   TITLE "Choose an option"
   LIST "" ID WebChoiceList AT (6 18 142 88) VISIBLEITEMS 8
@@ -263,7 +263,7 @@ BEGIN
   BUTTON "Cancel" ID WebChoiceCancel AT (100 109 46 13)
 END
 
-ALERT ID WebFileOptions
+ALERT ID WebFileOptions DEFAULTBUTTON 2
 BEGIN
   TITLE "File selected"
   MESSAGE "Change or clear the file for this field?"
@@ -277,25 +277,55 @@ BEGIN
   BUTTONS "OK"
 END
 
-ALERT ID InsecureSignIn
+ALERT ID InsecureSignIn DEFAULTBUTTON 1
 BEGIN
   TITLE "Unencrypted sign-in"
   MESSAGE "Sign in to ^1? The password will cross an unencrypted connection."
   BUTTONS "Continue" "Cancel"
 END
 
-ALERT ID SignInSite
+ALERT ID SignInSite DEFAULTBUTTON 1
 BEGIN
   TITLE "Sign in"
   MESSAGE "Sign in to ^1?"
   BUTTONS "Continue" "Cancel"
 END
 
-ALERT ID ClearGeminiAlert
+ALERT ID ClearGeminiAlert DEFAULTBUTTON 1
 BEGIN
   TITLE "Clear Gemini trust"
   MESSAGE "Forget all saved Gemini certificates?"
   BUTTONS "Clear" "Cancel"
+END
+
+#ifdef PALM_OS5
+ALERT ID GeminiChangedAlert DEFAULTBUTTON 1 WARNING
+BEGIN
+  TITLE "Certificate changed"
+  MESSAGE "^1 sent a different certificate. ^2It could be another server posing as this site. Replace the saved one?"
+  BUTTONS "Replace" "Cancel"
+END
+
+ALERT ID GeminiFullAlert DEFAULTBUTTON 1 CONFIRMATION
+BEGIN
+  TITLE "Gemini trust list"
+  MESSAGE "The list is full. Forget the oldest site, ^1, to save ^2?"
+  BUTTONS "Forget" "Cancel"
+END
+#endif
+
+ALERT ID LowMemoryAlert DEFAULTBUTTON 1 WARNING
+BEGIN
+  TITLE "Not enough memory"
+  MESSAGE "Close the page on screen to make room for the new one? Your changes to its form will be lost."
+  BUTTONS "Close page" "Cancel"
+END
+
+ALERT ID WebTextPartAlert DEFAULTBUTTON 1 WARNING
+BEGIN
+  TITLE "Form text"
+  MESSAGE "This text is too long or has characters that can't be edited here. A change replaces all of it."
+  BUTTONS "Edit" "Cancel"
 END
 
 ALERT ID InvalidPairing
@@ -320,6 +350,8 @@ BEGIN
 END
 
 APPLICATIONICONNAME ID 1000 "pElinks"
+
+// Palm OS presses a default button when another app opens, so each one is Cancel.
 
 // Enable the full display on AlphaSmart Dana.
 HEX "wTap" ID 1000 0x00 0x00 0x00 0x01

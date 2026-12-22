@@ -27,7 +27,7 @@ To use HTTPS through Pollen, turn on TLS offload on Pollen and choose
 **Paired** in **Prefs > Settings**. Enter the device name and key from
 Pollen. **Plain IR** is also available when Pollen allows the plaintext
 connection. The link from the Palm to Pollen is unencrypted in that
-mode. Pollen verifies the site's certificate in both modes. Pairing uses
+mode, so cookies marked Secure aren't kept or sent. Pollen verifies the site's certificate in both modes. Pairing uses
 the fast pre-shared key handshake without forward secrecy. **On Palm**
 uses the Palm's own TLS in the ARM build.
 
@@ -36,6 +36,10 @@ An HTTP proxy can be set in **Prefs > Proxy** as a hostname or
 directly. On the ARM build, HTTPS can use a CONNECT tunnel. For HTTPS
 through Pollen, leave the proxy field empty. pElinks prompts for HTTP Basic
 sign-in. It keeps one sign-in for reuse until you leave the app.
+
+pElinks saves the certificate of each Gemini site you open, up to 32
+sites. It asks before replacing one that changed, or before forgetting
+the oldest site when the list is full.
 
 ## Browse
 
@@ -53,8 +57,11 @@ Pages can use up to 48 KiB of source after gzip decompression, depending
 on available heap. With
 images or tabs open, there may be room for a smaller page. **Tab** lets
 you open, switch and close up to four tabs. Only the active tab loads.
+If a page needs more memory, pElinks closes the one on screen first and
+loads the page again. It asks before closing a page with changes in its form.
 Tap a form field to edit it, then tap the submit button. Forms can send
-GET, URL-encoded POST and multipart POST.
+GET, URL-encoded POST and multipart POST. You can edit up to 128
+characters in a field, and pElinks asks first when a field holds more.
 
 On a Palm with a mounted VFS card, use **Page > Open card file** or
 **Save page to card**. Open HTML and plain text or save the current
@@ -70,13 +77,14 @@ and the Palm OS 4 SDK. The ARM build also needs `arm-palmos-gcc` and its
 binutils. Both builds use the same Palm UI.
 
 ```sh
-heavy build make -f palm/Makefile PALMSDK=/path/to/palm-os-sdk
-heavy build make -f palm/Makefile PALMSDK=/path/to/palm-os-sdk OS5=1
+make -f palm/Makefile PALMSDK=/path/to/palm-os-sdk
+make -f palm/Makefile PALMSDK=/path/to/palm-os-sdk OS5=1
 ```
 
 The first command builds `build/palm/pElinks.prc`. The second builds
 `build/palm/os5/pElinks-os5.prc` and `build/palm/os5/pElinks-ca.pdb`.
 Set `PALM_CA_PEM` to build a CA database from a different PEM bundle.
+Run the tests on your computer with `make -C palm/tests`.
 
 The Palm port includes pMail code under the [GNU GPL v3](pollen/COPYING)
 and [Mbed TLS](../third_party/mbedtls/LICENSE). The Palm builds also use

@@ -8,12 +8,10 @@
 #include "image_decode.h"
 
 #ifdef PALM_IMAGE_DECODE
-#include <MemoryMgr.h>
-
 #define IMAGE_BYTE_LIMIT (32U * 1024)
 #define IMAGE_DIMENSION_LIMIT 512
 #define IMAGE_PIXEL_LIMIT (48U * 1024)
-#define DECODE_ALLOCATION_LIMIT (96U * 1024)
+#define DECODE_ALLOCATION_LIMIT (132U * 1024)
 
 /* The decoder uses 32-bit int. Palm libc's memset takes a 16-bit int. */
 static void *decode_memset(void *memory, int value, size_t size)
@@ -71,7 +69,7 @@ static void *decode_resize(void *memory, size_t size)
 		return NULL;
 #ifdef PALM_IMAGE_DECODE
 	if (!block || size > old_size) {
-		union decode_allocation *replacement = malloc(size);
+		union decode_allocation *replacement = block_new(size);
 
 		if (!replacement)
 			return NULL;

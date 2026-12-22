@@ -326,13 +326,16 @@ static Boolean read_card_file(const Char *path, UInt16 limit, Char **body, UInt1
 	FileRef file;
 	Char *data = NULL;
 
+	*length = 0;
 	if (!open_card_file(path, &file, &size, false, error))
 		return false;
 	if (size > limit) {
+		*length = size < 0xffffUL ? size : 0xffff;
 		*error = "The file is too large.";
 	} else {
 		data = MemPtrNew(size + 1);
 		if (!data) {
+			*length = size;
 			*error = "Not enough memory.";
 		} else if (!read_exact(file, data, size)) {
 			*error = "Could not read the whole file.";

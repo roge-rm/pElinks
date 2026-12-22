@@ -29,15 +29,28 @@ enum palm_http_state {
 Boolean palm_url_resolve(const Char *base, const Char *reference,
 			 Char output[PALM_URL_CAPACITY]);
 
-struct palm_http *palm_http_start(const Char *url, const Char **error);
+/* Low_memory tells whether more free memory could let it start. */
+struct palm_http *palm_http_start(const Char *url, const Char **error, Boolean *low_memory);
 struct palm_http *palm_http_start_post(const Char *url, const Char *body, const Char **error);
 /* On success the request takes ownership of the MemPtrNew buffer. */
 struct palm_http *palm_http_start_multipart(const Char *url, Char *body, UInt32 length,
 					  const Char *content_type, const Char **error);
 struct palm_http *palm_http_start_asset(const Char *url, enum palm_http_asset asset,
 					const Char **error);
+/*
+ * A NULL url means the user chose the address, so every cookie for it is sent, also after
+ * redirects.
+ */
 void palm_http_set_origin(struct palm_http *request, const Char *url);
 enum palm_http_state palm_http_step(struct palm_http *request);
+/*
+ * After a page failed because memory ran out, more free memory can let it load. Returns
+ * false when it can't, or when loading again would send a form twice.
+ */
+Boolean palm_http_can_retry(const struct palm_http *request);
+void palm_http_retry(struct palm_http *request);
+/* Changes each time the connection makes progress. */
+UInt32 palm_http_activity(const struct palm_http *request);
 void palm_http_close(struct palm_http *request);
 Boolean palm_http_download(struct palm_http *request, const Char *path, const Char **error);
 Boolean palm_http_saved(const struct palm_http *request);
@@ -56,6 +69,8 @@ const Char *palm_http_gemini_input(const struct palm_http *request, Boolean *sec
 Char *palm_http_take_body(struct palm_http *request);
 UInt16 palm_http_length(const struct palm_http *request);
 Boolean palm_http_is_html(const struct palm_http *request);
+/* The server closed early and gave no length to check the page against. */
+Boolean palm_http_incomplete(const struct palm_http *request);
 const Char *palm_http_error(const struct palm_http *request);
 
 #endif

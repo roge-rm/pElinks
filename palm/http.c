@@ -15,9 +15,10 @@
 #include <NetMgr.h>
 
 #define HTTP_HEADER_LIMIT 4096
+#define HTTP_HEADERS_TOTAL 32768UL
 #define HTTP_REDIRECT_LIMIT 5
 #define HTTP_TIMEOUT_SECONDS 30
-#define HTTP_TOTAL_SECONDS 120
+#define HTTP_TOTAL_SECONDS 1800UL
 #define DOWNLOAD_LIMIT (16UL * 1024 * 1024)
 #define POST_LIMIT 4096
 #define MULTIPART_LIMIT (128UL * 1024)
@@ -59,6 +60,20 @@ struct parsed_url {
 	Boolean gemini;
 };
 
+/* What the header lines read so far have said about the response. */
+struct response_headers {
+	UInt32 total;
+	UInt16 status;
+	Char *location;
+	Boolean encoding_bad;
+	Boolean type_ok;
+	Boolean transfer_seen;
+	Boolean encoding_seen;
+	Boolean attachment;
+	Boolean basic_challenge;
+	Boolean long_line;
+};
+
 struct palm_http {
 	Char url[PALM_URL_CAPACITY];
 	Char buffer[HTTP_HEADER_LIMIT + 1];
@@ -85,13 +100,18 @@ struct palm_http {
 	enum request_phase phase;
 	Boolean opened;
 	Boolean connecting;
+	struct response_headers headers;
 	Boolean headers_done;
+	Boolean incomplete;
+	Boolean low_memory;
 	Boolean html;
 	Boolean chunked;
 	Boolean gzip;
 	Boolean identity_only;
 	Boolean proxy;
 	Boolean proxy_connect;
+	Boolean form_post;
+	Boolean user_chosen;
 	Boolean same_origin;
 	Boolean private_query;
 	Boolean basic_used;
@@ -150,6 +170,31 @@ static Boolean host_char(Char value)
 {
 	return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
 	       digit(value) || value == '.' || value == '-' || value == '_';
+}
+
+/* Trim an address and encode the spaces inside it. */
+static Boolean clean_url(const Char *text, Char output[PALM_URL_CAPACITY])
+{
+	const Char *end;
+	UInt16 length = 0;
+
+	while (*text && (UInt8)*text <= ' ')
+		++text;
+	end = text + StrLen(text);
+	while (end > text && (UInt8)end[-1] <= ' ')
+		--end;
+	for (; text < end; ++text) {
+		if (length + (*text == ' ' ? 3 : 1) >= PALM_URL_CAPACITY)
+			return false;
+		if (*text == ' ') {
+			MemMove(output + length, "%20", 3);
+			length += 3;
+		} else {
+			output[length++] = *text;
+		}
+	}
+	output[length] = 0;
+	return true;
 }
 
 static Boolean parse_url(const Char *url, struct parsed_url *parsed)
@@ -256,8 +301,7 @@ static void normalise_path(Char *path)
 	MemMove(to, from, StrLen(from) + 1);
 }
 
-Boolean palm_url_resolve(const Char *base, const Char *reference,
-			 Char output[PALM_URL_CAPACITY])
+static Boolean resolve(const Char *base, const Char *reference, Char output[PALM_URL_CAPACITY])
 {
 	struct parsed_url parsed;
 	const Char *prefix = base;
@@ -317,6 +361,19 @@ Boolean palm_url_resolve(const Char *base, const Char *reference,
 	return true;
 }
 
+Boolean palm_url_resolve(const Char *base, const Char *reference,
+			 Char output[PALM_URL_CAPACITY])
+{
+	Char *clean = MemPtrNew(PALM_URL_CAPACITY);
+	Boolean resolved;
+
+	if (!clean)
+		return false;
+	resolved = clean_url(reference, clean) && resolve(base, clean, output);
+	MemPtrFree(clean);
+	return resolved;
+}
+
 static void close_socket(struct palm_http *request)
 {
 	Err error;
@@ -351,6 +408,14 @@ static void fail(struct palm_http *request, const Char *message)
 	}
 }
 
+/* A page over the largest size fails no matter how much memory is free. */
+static void fail_memory(struct palm_http *request, const Char *message)
+{
+	request->low_memory = request->expected <= (Int32)PALM_PAGE_SOURCE_LIMIT &&
+			      request->body_limit < PALM_PAGE_SOURCE_LIMIT;
+	fail(request, message);
+}
+
 static UInt16 body_limit(const struct palm_http *request)
 {
 	UInt32 free_bytes, largest_chunk;
@@ -366,9 +431,23 @@ static UInt16 body_limit(const struct palm_http *request)
 	return limit;
 }
 
+/* Give unused space back so a converted page has room beside this one. */
+static void shrink_body(struct palm_http *request)
+{
+	if (request->body)
+		MemPtrResize(request->body, request->length + 1UL);
+}
+
+static const Char *http_error(const struct palm_http *request)
+{
+	return request->headers.status == 404 ? "Page not found (HTTP 404)." :
+	       "The server returned an HTTP error.";
+}
+
 static void done(struct palm_http *request)
 {
 	close_network(request);
+	shrink_body(request);
 	if (request->download) {
 		const Char *message;
 
@@ -379,12 +458,17 @@ static void done(struct palm_http *request)
 		palm_download_close(request->download);
 		request->download = NULL;
 		request->saved = true;
-	} else if (request->gzip) {
+	} else if (request->gzip && request->length) {
 		UInt16 size;
-		Char *expanded = palm_gunzip(request->body, request->length, body_limit(request), &size);
+		UInt16 limit = body_limit(request);
+		Char *expanded = palm_gunzip(request->body, request->length, limit, &size);
 
 		if (!expanded) {
-			fail(request, "Invalid or oversized compressed response.");
+			UInt32 needed = palm_gunzip_size(request->body, request->length);
+
+			request->low_memory = needed > limit && needed <= PALM_PAGE_SOURCE_LIMIT;
+			fail(request, request->incomplete ? "The response ended early." :
+			     "Invalid or oversized compressed response.");
 			return;
 		}
 		MemPtrFree(request->body);
@@ -392,6 +476,10 @@ static void done(struct palm_http *request)
 		request->length = size;
 	} else {
 		request->body[request->length] = 0;
+	}
+	if (request->headers.status >= 400 && !request->length) {
+		fail(request, http_error(request));
+		return;
 	}
 	if (request->private_query) {
 		Char *query = StrChr(request->url, '?');
@@ -402,52 +490,55 @@ static void done(struct palm_http *request)
 	request->phase = REQUEST_DONE;
 }
 
-struct palm_http *palm_http_start_asset(const Char *url, enum palm_http_asset asset,
-					const Char **error)
+static struct palm_http *start_request(const Char *url, enum palm_http_asset asset,
+				       const Char **error, Boolean *low_memory)
 {
 	struct palm_http *request;
 	struct parsed_url parsed;
 
 	*error = NULL;
-	if (StrLen(url) >= PALM_URL_CAPACITY) {
-		*error = "Address is too long.";
-		return NULL;
-	}
-	if (!file_url(url)) {
-		if (!parse_url(url, &parsed)) {
-			*error = "Enter a valid web address.";
-			return NULL;
-		}
-		if (asset != PALM_HTTP_PAGE && (parsed.gopher || parsed.gemini)) {
-			*error = "Unsupported resource address.";
-			return NULL;
-		}
-#ifndef PALM_OS5
-		if (parsed.gemini) {
-			*error = "Gemini needs the Palm OS 5 build.";
-			return NULL;
-		}
-		if (parsed.secure && !use_pollen) {
-			*error = "Choose Pollen in HTTPS settings.";
-			return NULL;
-		}
-#endif
-	}
+	*low_memory = false;
 	request = MemPtrNew(sizeof(*request));
 	if (!request) {
+		*low_memory = true;
 		*error = "Not enough memory.";
 		return NULL;
 	}
 	MemSet(request, sizeof(*request), 0);
 	request->socket = -1;
 	request->asset = asset;
-	StrCopy(request->url, url);
+	if (!clean_url(url, request->url)) {
+		*error = "Address is too long.";
+	} else if (!file_url(request->url)) {
+		if (!parse_url(request->url, &parsed))
+			*error = "Enter a valid web address.";
+		else if (asset != PALM_HTTP_PAGE && (parsed.gopher || parsed.gemini))
+			*error = "Unsupported resource address.";
+#ifndef PALM_OS5
+		else if (parsed.gemini)
+			*error = "Gemini needs the Palm OS 5 build.";
+		else if (parsed.secure && !use_pollen)
+			*error = "Choose Pollen in HTTPS settings.";
+#endif
+	}
+	if (*error) {
+		palm_http_close(request);
+		return NULL;
+	}
 	return request;
 }
 
-struct palm_http *palm_http_start(const Char *url, const Char **error)
+struct palm_http *palm_http_start_asset(const Char *url, enum palm_http_asset asset,
+					const Char **error)
 {
-	return palm_http_start_asset(url, PALM_HTTP_PAGE, error);
+	Boolean low_memory;
+
+	return start_request(url, asset, error, &low_memory);
+}
+
+struct palm_http *palm_http_start(const Char *url, const Char **error, Boolean *low_memory)
+{
+	return start_request(url, PALM_HTTP_PAGE, error, low_memory);
 }
 
 struct palm_http *palm_http_start_post(const Char *url, const Char *body, const Char **error)
@@ -460,7 +551,7 @@ struct palm_http *palm_http_start_post(const Char *url, const Char *body, const 
 		*error = "Unsupported form submission.";
 		return NULL;
 	}
-	request = palm_http_start(url, error);
+	request = palm_http_start_asset(url, PALM_HTTP_PAGE, error);
 	if (!request)
 		return NULL;
 	request->post = MemPtrNew(length + 1);
@@ -471,6 +562,7 @@ struct palm_http *palm_http_start_post(const Char *url, const Char *body, const 
 	}
 	MemMove(request->post, body, length + 1);
 	request->post_length = length;
+	request->form_post = true;
 	StrCopy(request->content_type, "application/x-www-form-urlencoded");
 	return request;
 }
@@ -493,11 +585,12 @@ struct palm_http *palm_http_start_multipart(const Char *url, Char *body, UInt32 
 	for (scan = content_type + sizeof(prefix) - 1; *scan; ++scan)
 		if (!host_char(*scan))
 			return NULL;
-	request = palm_http_start(url, error);
+	request = palm_http_start_asset(url, PALM_HTTP_PAGE, error);
 	if (!request)
 		return NULL;
 	request->post = body;
 	request->post_length = length;
+	request->form_post = true;
 	StrCopy(request->content_type, content_type);
 	return request;
 }
@@ -526,7 +619,8 @@ static Boolean same_origin(const Char *first, const Char *second)
 
 void palm_http_set_origin(struct palm_http *request, const Char *url)
 {
-	request->same_origin = same_origin(request->url, url);
+	request->user_chosen = !url;
+	request->same_origin = !url || same_origin(request->url, url);
 }
 
 void palm_http_clear_auth(void)
@@ -536,6 +630,13 @@ void palm_http_clear_auth(void)
 		MemPtrFree(basic_session);
 		basic_session = NULL;
 	}
+}
+
+static void discard_headers(struct palm_http *request)
+{
+	if (request->headers.location)
+		MemPtrFree(request->headers.location);
+	MemSet(&request->headers, sizeof(request->headers), 0);
 }
 
 static void discard_basic(struct palm_http *request)
@@ -679,6 +780,9 @@ static void finish_gopher(struct palm_http *request)
 	UInt32 free_bytes, largest_chunk;
 	UInt16 limit;
 
+	close_network(request);
+	shrink_body(request);
+
 	if (request->gopher_type != 'h') {
 		if (MemHeapFreeBytes(MemPtrHeapID(request), &free_bytes, &largest_chunk) != errNone) {
 			fail(request, "Not enough memory.");
@@ -687,7 +791,7 @@ static void finish_gopher(struct palm_http *request)
 		limit = palm_page_source_limit(free_bytes, largest_chunk);
 		markup = palm_gopher_markup(request->gopher_type, request->body, &request->length, limit);
 		if (!markup) {
-			fail(request, "Gopher page exceeds memory limit.");
+			fail_memory(request, "Gopher page exceeds memory limit.");
 			return;
 		}
 		if (request->body)
@@ -724,8 +828,10 @@ static void open_network(struct palm_http *request)
 		if (palm_local_read(request->url, request->asset, &request->body,
 				    &request->length, &request->html, &message))
 			request->phase = REQUEST_DONE;
-		else
+		else {
+			request->low_memory = request->length && request->length <= PALM_PAGE_SOURCE_LIMIT;
 			fail(request, message);
+		}
 		return;
 	}
 	if (SysLibFind("Net.lib", &request->ref) != errNone) {
@@ -924,7 +1030,7 @@ static void prepare_get(struct palm_http *request)
 		}
 		cursor += palm_cookie_header(cursor, sizeof(request->buffer) - (cursor - request->buffer) - (MULTIPART_TYPE_LIMIT + 48),
 					     parsed.host, parsed.host_end - parsed.host, parsed.path,
-					     parsed.fragment - parsed.path, parsed.secure,
+					     parsed.fragment - parsed.path, palm_http_auth_encrypted(request),
 					     request->same_origin, request->post != NULL,
 					     palm_cookie_now());
 	}
@@ -961,7 +1067,8 @@ static void finish_connect(struct palm_http *request)
 		parse_url(request->url, &parsed);
 		copy_host(&parsed, host);
 		request->secure = request->secure_ops->open(request->ref, request->socket,
-							   host, parsed.port, &message);
+							   host, parsed.port, &message,
+							   &request->low_memory);
 		if (!request->secure) {
 			fail(request, message);
 			return;
@@ -1087,6 +1194,8 @@ static void send_request(struct palm_http *request)
 			MemSet(request->buffer, request->length, 0);
 		request->header_length = 0;
 		request->headers_done = false;
+		discard_headers(request);
+		request->headers.type_ok = request->asset == PALM_HTTP_PAGE;
 		request->chunk_phase = CHUNK_SIZE;
 		request->chunk_line = request->trailer_total = 0;
 		request->length = 0;
@@ -1146,16 +1255,30 @@ static Boolean equals(const Char *value, const Char *wanted, UInt16 length)
 	return StrLen(value) == length && !StrNCaselessCompare(value, wanted, length);
 }
 
-static Char *end_line(Char *line)
+#ifdef PALM_OS5
+static Boolean same_capsule(const Char *first, const Char *second)
 {
-	Char *end = StrChr(line, '\n');
+	struct parsed_url a, b;
+	UInt16 length;
 
-	if (end && end > line && end[-1] == '\r') {
-		end[-1] = 0;
-		return end + 1;
-	}
-	return NULL;
+	if (!parse_url(first, &a) || !parse_url(second, &b) || !a.gemini || !b.gemini || a.port != b.port)
+		return false;
+	length = a.host_end - a.host;
+	return length == b.host_end - b.host && !StrNCaselessCompare(a.host, b.host, length);
 }
+
+/* A server can repeat the private input in the address it redirects to. */
+static Boolean same_query(const Char *first, const Char *second)
+{
+	struct parsed_url a, b;
+	const Char *left = StrChr(first, '?'), *right = StrChr(second, '?');
+
+	if (!left || !right || !parse_url(first, &a) || !parse_url(second, &b) ||
+	    left >= a.fragment || right >= b.fragment)
+		return false;
+	return a.fragment - left == b.fragment - right && !MemCmp(left, right, a.fragment - left);
+}
+#endif
 
 static void redirect(struct palm_http *request, const Char *location, UInt16 status)
 {
@@ -1181,7 +1304,7 @@ static void redirect(struct palm_http *request, const Char *location, UInt16 sta
 		fail(request, "The server redirects from HTTPS to HTTP.");
 		return;
 	}
-	if (request->asset != PALM_HTTP_PAGE && gopher_url(url)) {
+	if (request->asset != PALM_HTTP_PAGE && (gopher_url(url) || gemini_url(url))) {
 		MemPtrFree(url);
 		fail(request, "Unsupported redirect address.");
 		return;
@@ -1189,21 +1312,31 @@ static void redirect(struct palm_http *request, const Char *location, UInt16 sta
 	if (request->post) {
 		if (status == 301 || status == 302 || status == 303) {
 			discard_post(request);
+			request->form_post = false;
 		} else if (!same_origin(request->url, url)) {
 			MemPtrFree(url);
 			fail(request, "The form redirects to a different site.");
 			return;
 		}
 	}
+#ifdef PALM_OS5
 	if (request->private_query) {
-		MemPtrFree(url);
-		fail(request, "Private Gemini input redirects outside its capsule.");
-		return;
+		if (!same_capsule(request->url, url)) {
+			MemSet(url, PALM_URL_CAPACITY, 0);
+			MemPtrFree(url);
+			fail(request, "Private Gemini input redirects outside its capsule.");
+			return;
+		}
+		request->private_query = same_query(request->url, url);
+		MemSet(request->url, sizeof(request->url), 0);
 	}
+#endif
 	discard_basic(request);
 	request->basic_retry = false;
-	request->same_origin = request->same_origin && same_origin(request->url, url);
+	request->same_origin = request->user_chosen ||
+			       (request->same_origin && same_origin(request->url, url));
 	StrCopy(request->url, url);
+	MemSet(url, PALM_URL_CAPACITY, 0);
 	MemPtrFree(url);
 	close_socket(request);
 	++request->redirects;
@@ -1233,123 +1366,162 @@ static void allocate_body(struct palm_http *request)
 
 	request->body_limit = body_limit(request);
 	if (!request->body_limit) {
-		fail(request, "Not enough memory.");
+		fail_memory(request, "Not enough memory.");
 		return;
 	}
 	if (request->expected > request->body_limit) {
-		fail(request, "Page exceeds memory limit.");
+		fail_memory(request, "Page exceeds memory limit.");
 		return;
 	}
 	size = request->expected >= 0 ? request->expected : request->body_limit;
 	request->body = MemPtrNew(size + 1UL);
 	if (!request->body)
-		fail(request, "Not enough memory.");
+		fail_memory(request, "Not enough memory.");
 	else
 		request->headers_done = true;
 }
 
-static void parse_headers(struct palm_http *request)
+static Boolean header_is(const Char *line, UInt16 length, const Char *name)
 {
-	Char *line = request->buffer;
-	Char *next = end_line(line);
-	const Char *location = NULL;
-	Boolean encoding_ok = true;
-	Boolean type_ok = request->asset == PALM_HTTP_PAGE;
-	Boolean transfer_seen = false;
-	Boolean content_encoding_seen = false;
-	Boolean attachment = false;
-	Boolean basic_challenge = false;
-	Boolean was_post = request->post != NULL;
-	Boolean redirects;
-	UInt16 status;
-	struct parsed_url parsed;
+	return StrLen(name) == length && !StrNCaselessCompare(line, name, length);
+}
 
-	parse_url(request->url, &parsed);
-	if (!next || StrLen(line) < 12 || StrNCompare(line, "HTTP/1.", 7) ||
+static void parse_status(struct palm_http *request)
+{
+	const Char *line = request->buffer;
+
+	if (StrLen(line) < 12 || StrNCompare(line, "HTTP/1.", 7) ||
 	    !digit(line[7]) || line[8] != ' ' || !digit(line[9]) || !digit(line[10]) ||
 	    !digit(line[11]) || (line[12] && line[12] != ' ')) {
 		fail(request, "Invalid HTTP response.");
 		return;
 	}
-	status = (line[9] - '0') * 100 + (line[10] - '0') * 10 + line[11] - '0';
+	request->headers.status = (line[9] - '0') * 100 + (line[10] - '0') * 10 + line[11] - '0';
+	if (request->headers.status < 100) {
+		fail(request, "Invalid HTTP response.");
+		return;
+	}
 	request->html = true;
 	request->expected = -1;
 	request->chunked = false;
-	line = next;
-	while (*line && *line != '\r') {
-		Char *colon;
-		Char *value;
-		Char *end;
-		UInt16 name_length;
+}
 
-		next = end_line(line);
-		colon = StrChr(line, ':');
-		if (!next || !colon || colon >= next || colon == line) {
-			fail(request, "Invalid HTTP header.");
-			return;
-		}
-		name_length = colon - line;
-		value = colon + 1;
-		while (*value == ' ' || *value == '\t')
-			++value;
-		end = value + StrLen(value);
+static void keep_location(struct palm_http *request, const Char *value)
+{
+	struct response_headers *headers = &request->headers;
+
+	if (headers->location)
+		MemPtrFree(headers->location);
+	headers->location = NULL;
+	if (headers->status < 300 || headers->status >= 400 || headers->long_line)
+		return;
+	headers->location = MemPtrNew(StrLen(value) + 1);
+	if (headers->location)
+		StrCopy(headers->location, value);
+	else
+		fail(request, "Not enough memory.");
+}
+
+static void parse_content_type(struct palm_http *request, Char *value)
+{
+	struct response_headers *headers = &request->headers;
+	Char *end = StrChr(value, ';');
+
+	if (end) {
 		while (end > value && (end[-1] == ' ' || end[-1] == '\t'))
-			*--end = 0;
-		if (name_length == 14 && !StrNCaselessCompare(line, "Content-Length", name_length)) {
-			if (!content_length(value, &request->expected)) {
-				fail(request, "Invalid response length.");
-				return;
-			}
-		} else if (name_length == 17 && !StrNCaselessCompare(line, "Transfer-Encoding", name_length)) {
-			request->chunked = equals(value, "chunked", 7);
-			encoding_ok &= !transfer_seen &&
-				       (request->chunked || equals(value, "identity", 8));
-			transfer_seen = true;
-		} else if (name_length == 16 && !StrNCaselessCompare(line, "Content-Encoding", name_length)) {
-			request->gzip = equals(value, "gzip", 4);
-			encoding_ok &= !content_encoding_seen &&
-				       (request->gzip || equals(value, "identity", 8));
-			content_encoding_seen = true;
-		} else if (name_length == 12 && !StrNCaselessCompare(line, "Content-Type", name_length)) {
-			end = StrChr(value, ';');
-			if (end) {
-				while (end > value && (end[-1] == ' ' || end[-1] == '\t'))
-					--end;
-				*end = 0;
-			}
-			request->html = equals(value, "text/html", 9) ||
-					equals(value, "application/xhtml+xml", 21);
-			if (request->asset == PALM_HTTP_IMAGE)
-				type_ok = equals(value, "image/jpeg", 10) ||
-					  equals(value, "image/png", 9) || equals(value, "image/gif", 9);
-			else if (request->asset == PALM_HTTP_STYLESHEET)
-				type_ok = equals(value, "text/css", 8);
-			else
-				type_ok &= request->html || equals(value, "text/plain", 10);
-		} else if (name_length == 16 && !StrNCaselessCompare(line, "WWW-Authenticate", name_length)) {
-			basic_challenge |= !StrNCaselessCompare(value, "Basic", 5) &&
-					   (!value[5] || value[5] == ' ' || value[5] == '\t');
-		} else if (name_length == 10 && !StrNCaselessCompare(line, "Set-Cookie", name_length) &&
-			   request->asset == PALM_HTTP_PAGE) {
-			palm_cookie_receive(parsed.host, parsed.host_end - parsed.host, parsed.path,
-					    parsed.fragment - parsed.path, parsed.secure,
-					    value, palm_cookie_now());
-		} else if (name_length == 19 && !StrNCaselessCompare(line, "Content-Disposition", name_length)) {
-			attachment |= !StrNCaselessCompare(value, "attachment", 10) &&
-				      (!value[10] || value[10] == ';' || value[10] == ' ');
-		} else if (name_length == 8 && !StrNCaselessCompare(line, "Location", name_length)) {
-			location = value;
-		}
-		line = next;
+			--end;
+		*end = 0;
 	}
-	redirects = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
-	if (status >= 200 && status < 400)
+	request->html = equals(value, "text/html", 9) || equals(value, "application/xhtml+xml", 21);
+	if (request->asset == PALM_HTTP_IMAGE)
+		headers->type_ok = equals(value, "image/jpeg", 10) ||
+				   equals(value, "image/png", 9) || equals(value, "image/gif", 9);
+	else if (request->asset == PALM_HTTP_STYLESHEET)
+		headers->type_ok = equals(value, "text/css", 8);
+	else
+		headers->type_ok &= request->html || equals(value, "text/plain", 10);
+}
+
+static void receive_cookie(const struct palm_http *request, const Char *value)
+{
+	struct parsed_url parsed;
+
+	parse_url(request->url, &parsed);
+	palm_cookie_receive(parsed.host, parsed.host_end - parsed.host, parsed.path,
+			    parsed.fragment - parsed.path, palm_http_auth_encrypted(request),
+			    value, palm_cookie_now());
+}
+
+/* A line over the buffer size is cut short, so only use it where the start is enough. */
+static void parse_header_line(struct palm_http *request)
+{
+	struct response_headers *headers = &request->headers;
+	Char *line = request->buffer;
+	Char *colon = StrChr(line, ':');
+	Char *value, *end;
+	UInt16 length;
+
+	if (!colon || colon == line) {
+		fail(request, "Invalid HTTP header.");
+		return;
+	}
+	length = colon - line;
+	value = colon + 1;
+	while (*value == ' ' || *value == '\t')
+		++value;
+	end = value + StrLen(value);
+	while (end > value && (end[-1] == ' ' || end[-1] == '\t'))
+		*--end = 0;
+	if (header_is(line, length, "Content-Length")) {
+		if (headers->long_line || !content_length(value, &request->expected))
+			fail(request, "Invalid response length.");
+	} else if (header_is(line, length, "Transfer-Encoding")) {
+		request->chunked = equals(value, "chunked", 7);
+		headers->encoding_bad |= headers->long_line || headers->transfer_seen ||
+					 (!request->chunked && !equals(value, "identity", 8));
+		headers->transfer_seen = true;
+	} else if (header_is(line, length, "Content-Encoding")) {
+		request->gzip = equals(value, "gzip", 4);
+		headers->encoding_bad |= headers->long_line || headers->encoding_seen ||
+					 (!request->gzip && !equals(value, "identity", 8));
+		headers->encoding_seen = true;
+	} else if (header_is(line, length, "Content-Type")) {
+		parse_content_type(request, value);
+	} else if (header_is(line, length, "WWW-Authenticate")) {
+		headers->basic_challenge |= !StrNCaselessCompare(value, "Basic", 5) &&
+					    (!value[5] || value[5] == ' ' || value[5] == '\t');
+	} else if (header_is(line, length, "Set-Cookie")) {
+		if (request->asset == PALM_HTTP_PAGE && !headers->long_line)
+			receive_cookie(request, value);
+	} else if (header_is(line, length, "Content-Disposition")) {
+		headers->attachment |= !StrNCaselessCompare(value, "attachment", 10) &&
+				       (!value[10] || value[10] == ';' || value[10] == ' ');
+	} else if (header_is(line, length, "Location")) {
+		keep_location(request, value);
+	}
+}
+
+static void finish_headers(struct palm_http *request)
+{
+	struct response_headers *headers = &request->headers;
+	UInt16 status = headers->status;
+	Boolean page = request->asset == PALM_HTTP_PAGE;
+	Boolean was_post = request->post != NULL;
+	Boolean redirects = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+	Boolean sign_in = status == 401 && headers->basic_challenge && page;
+	Boolean encoding_ok = !headers->encoding_bad && (!request->chunked || request->expected < 0);
+
+	if (status >= 200 && status < 400) {
+		struct parsed_url parsed;
+
+		parse_url(request->url, &parsed);
 		keep_basic(request, &parsed);
-	if (!redirects && status != 401) {
+	}
+	if (!redirects && !sign_in) {
 		discard_post(request);
 		discard_basic(request);
 	}
-	if (status == 401 && basic_challenge && request->asset == PALM_HTTP_PAGE) {
+	if (sign_in) {
 		if (request->basic_used)
 			palm_http_clear_auth();
 		if (request->basic_retry) {
@@ -1359,15 +1531,13 @@ static void parse_headers(struct palm_http *request)
 			request->phase = REQUEST_AUTH;
 		}
 	} else if (redirects) {
-		redirect(request, location, status);
-	} else if (status == 404) {
-		fail(request, "Page not found (HTTP 404).");
-	} else if (status != 200) {
-		fail(request, "The server returned an HTTP error.");
-	} else if (!encoding_ok || (request->chunked && request->expected >= 0)) {
+		redirect(request, headers->location, status);
+	} else if (status != 200 && (status < 400 || status >= 600 || !page || !encoding_ok ||
+				     !headers->type_ok || headers->attachment)) {
+		fail(request, http_error(request));
+	} else if (!encoding_ok) {
 		fail(request, "Unsupported HTTP encoding.");
-	} else if ((!type_ok || attachment) && request->asset == PALM_HTTP_PAGE &&
-		   palm_local_available()) {
+	} else if ((!headers->type_ok || headers->attachment) && page && palm_local_available()) {
 		if (request->gzip) {
 			if (request->identity_only || was_post) {
 				fail(request, "Compressed download is unavailable.");
@@ -1381,11 +1551,49 @@ static void parse_headers(struct palm_http *request)
 		} else {
 			request->phase = REQUEST_DOWNLOAD;
 		}
-	} else if (!type_ok) {
+	} else if (!headers->type_ok) {
 		fail(request, "Unsupported content type.");
 	} else {
 		allocate_body(request);
 	}
+}
+
+/* Add one byte to the current header line and handle the line when it ends. */
+static void receive_header_byte(struct palm_http *request, Char byte)
+{
+	UInt16 length = request->header_length;
+
+	if (++request->headers.total > HTTP_HEADERS_TOTAL) {
+		fail(request, "The response headers are too large.");
+		return;
+	}
+	if (!byte) {
+		fail(request, "Invalid HTTP header.");
+		return;
+	}
+	if (byte != '\n') {
+		/* The last byte of a long line is still needed to find its end. */
+		if (length == HTTP_HEADER_LIMIT) {
+			request->headers.long_line = true;
+			--length;
+		}
+		request->buffer[length++] = byte;
+		request->header_length = length;
+		return;
+	}
+	if (!length || request->buffer[length - 1] != '\r') {
+		fail(request, "Invalid HTTP header.");
+		return;
+	}
+	request->buffer[length - 1] = 0;
+	request->header_length = 0;
+	if (!request->headers.status)
+		parse_status(request);
+	else if (length == 1)
+		finish_headers(request);
+	else
+		parse_header_line(request);
+	request->headers.long_line = false;
 }
 
 #ifdef PALM_OS5
@@ -1433,6 +1641,26 @@ static void parse_gemini_header(struct palm_http *request)
 	}
 }
 
+static void receive_gemini_byte(struct palm_http *request, Char byte)
+{
+	UInt16 length = request->header_length;
+
+	if (!byte) {
+		fail(request, "Invalid Gemini response.");
+		return;
+	}
+	if (length == 1029) {
+		fail(request, "The Gemini response header is too large.");
+		return;
+	}
+	request->buffer[length++] = byte;
+	request->header_length = length;
+	if (byte == '\n') {
+		request->buffer[length] = 0;
+		parse_gemini_header(request);
+	}
+}
+
 static void finish_gemini(struct palm_http *request)
 {
 	Char *html;
@@ -1444,6 +1672,7 @@ static void finish_gemini(struct palm_http *request)
 		return;
 	}
 	close_network(request);
+	shrink_body(request);
 	if (MemHeapFreeBytes(MemPtrHeapID(request), &free_bytes, &largest_chunk) != errNone) {
 		fail(request, "Not enough memory.");
 		return;
@@ -1451,7 +1680,7 @@ static void finish_gemini(struct palm_http *request)
 	limit = palm_page_source_limit(free_bytes, largest_chunk);
 	html = palm_gemtext_to_html(request->body, request->length, limit, &length);
 	if (!html) {
-		fail(request, "Gemini page exceeds memory limit.");
+		fail_memory(request, "Gemini page exceeds memory limit.");
 		return;
 	}
 	MemPtrFree(request->body);
@@ -1492,7 +1721,7 @@ static Boolean store_body(struct palm_http *request, const Char *bytes, UInt16 l
 		if (request->download)
 			fail(request, "Download exceeds 16 MiB.");
 		else
-			fail(request, "Page exceeds memory limit.");
+			fail_memory(request, "Page exceeds memory limit.");
 		return false;
 	}
 	if (request->download) {
@@ -1522,7 +1751,7 @@ static Boolean chunk_size(struct palm_http *request)
 			if (request->download)
 				fail(request, "Download exceeds 16 MiB.");
 			else
-				fail(request, "Page exceeds memory limit.");
+				fail_memory(request, "Page exceeds memory limit.");
 			return false;
 		}
 		value = hex_value(*++line);
@@ -1644,7 +1873,7 @@ static void receive_gopher(struct palm_http *request, const Char *buffer, UInt16
 	UInt16 offset;
 
 	if (length > request->body_limit - request->length) {
-		fail(request, "Page exceeds memory limit.");
+		fail_memory(request, "Page exceeds memory limit.");
 		return;
 	}
 	offset = request->length > 3 ? request->length - 3 : 0;
@@ -1665,6 +1894,7 @@ static void receive_response(struct palm_http *request)
 {
 	Char buffer[512];
 	UInt16 consumed = 0;
+	Boolean truncated = false;
 	Err error;
 	Int16 count;
 
@@ -1672,7 +1902,10 @@ static void receive_response(struct palm_http *request)
 		count = request->secure_ops->read(request->secure, buffer, sizeof(buffer));
 		if (count == PALM_IO_PENDING)
 			return;
-		if (count < 0) {
+		/* Without a length, only the server's close can show that the page is whole. */
+		truncated = count == PALM_IO_TRUNCATED && request->headers_done && !request->download &&
+			    request->asset == PALM_HTTP_PAGE;
+		if (count < 0 && !truncated) {
 			fail(request, request->secure_ops->error(request->secure));
 			return;
 		}
@@ -1686,9 +1919,12 @@ static void receive_response(struct palm_http *request)
 		}
 	}
 	if (count <= 0) {
+		request->incomplete = truncated;
 		if (request->gopher_type && !request->download)
 			finish_gopher(request);
 		else if (!request->headers_done || request->expected >= 0 || request->chunked)
+			fail(request, "The response ended early.");
+		else if (truncated && !request->length)
 			fail(request, "The response ended early.");
 #ifdef PALM_OS5
 		else if (request->gemini_request)
@@ -1704,54 +1940,25 @@ static void receive_response(struct palm_http *request)
 		return;
 	}
 	while (!request->headers_done && consumed < count) {
-		UInt16 length = request->header_length;
+		Char byte = buffer[consumed++];
 
-		if (length >= HTTP_HEADER_LIMIT) {
-			fail(request, "The response headers are too large.");
-			return;
-		}
-		if (!buffer[consumed]) {
-			fail(request, "Invalid HTTP header.");
-			return;
-		}
-		request->buffer[length++] = buffer[consumed++];
-		request->header_length = length;
 #ifdef PALM_OS5
-		if (request->gemini_request) {
-			if (length > 1029) {
-				fail(request, "The Gemini response header is too large.");
-				return;
-			}
-			if (buffer[consumed - 1] == '\n') {
-				request->buffer[length] = 0;
-				parse_gemini_header(request);
-				if (request->phase == REQUEST_DOWNLOAD) {
-					request->deferred = count - consumed;
-					MemMove(request->buffer, buffer + consumed, request->deferred);
-					return;
-				}
-				if (request->phase != REQUEST_RECEIVE)
-					return;
-			}
-			continue;
-		}
+		if (request->gemini_request)
+			receive_gemini_byte(request, byte);
+		else
 #endif
-		if (length >= 4 && !MemCmp(request->buffer + length - 4, "\r\n\r\n", 4)) {
-			request->buffer[length] = 0;
-			parse_headers(request);
-			if (request->phase == REQUEST_DOWNLOAD) {
-				request->deferred = count - consumed;
-				MemMove(request->buffer, buffer + consumed, request->deferred);
-				return;
-			}
-			if (request->phase != REQUEST_RECEIVE)
-				return;
+			receive_header_byte(request, byte);
+		if (request->phase == REQUEST_DOWNLOAD) {
+			request->deferred = count - consumed;
+			MemMove(request->buffer, buffer + consumed, request->deferred);
+			return;
 		}
+		if (request->phase != REQUEST_RECEIVE)
+			return;
 	}
 	if (request->headers_done)
 		receive_body(request, buffer + consumed, count - consumed);
 }
-
 
 enum palm_http_state palm_http_step(struct palm_http *request)
 {
@@ -1804,12 +2011,36 @@ enum palm_http_state palm_http_step(struct palm_http *request)
 	return PALM_HTTP_PENDING;
 }
 
+Boolean palm_http_can_retry(const struct palm_http *request)
+{
+	return request->phase == REQUEST_FAILED && request->low_memory &&
+	       request->asset == PALM_HTTP_PAGE && !request->form_post;
+}
+
+void palm_http_retry(struct palm_http *request)
+{
+	close_network(request);
+	discard_headers(request);
+	if (request->body)
+		MemPtrFree(request->body);
+	request->body = NULL;
+	request->low_memory = request->incomplete = request->headers_done = false;
+	request->error = NULL;
+	request->phase = REQUEST_OPEN;
+}
+
+UInt32 palm_http_activity(const struct palm_http *request)
+{
+	return request->activity;
+}
+
 void palm_http_close(struct palm_http *request)
 {
 	if (request) {
 		close_network(request);
 		discard_post(request);
 		discard_basic(request);
+		discard_headers(request);
 		if (request->basic_used || request->private_query) {
 			MemSet(request->buffer, sizeof(request->buffer), 0);
 			MemSet(request->url, sizeof(request->url), 0);
@@ -1851,6 +2082,11 @@ Char *palm_http_take_body(struct palm_http *request)
 UInt16 palm_http_length(const struct palm_http *request)
 {
 	return request->length;
+}
+
+Boolean palm_http_incomplete(const struct palm_http *request)
+{
+	return request->incomplete;
 }
 
 Boolean palm_http_is_html(const struct palm_http *request)
