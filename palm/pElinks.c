@@ -229,16 +229,28 @@ static void draw_page(void)
 		line = palm_page_line(page, row, &length);
 		for (column = 0; column < length; ++column) {
 			Boolean bold = palm_page_bold(page, row, column);
-			Coord width = bold ? bold_glyph_widths[(UInt8)line[column]] : glyph_widths[(UInt8)line[column]];
+			const UInt8 *widths = bold ? bold_glyph_widths : glyph_widths;
+			Coord width = widths[(UInt8)line[column]];
 			FontID next_font = bold ? boldFont : stdFont;
 			const Char *field;
+			Boolean linked = palm_page_link(page, row, column, &field) != NULL;
+			UInt16 next = column + 1;
 
 			if (font != next_font) {
 				FntSetFont(next_font);
 				font = next_font;
 			}
-			WinDrawChars(line + column, 1, x, y);
-			if (palm_page_link(page, row, column, &field))
+			/* Keep links, Find matches and non-ASCII text on the per-cell path. */
+			if (!linked && row != matched_row && line[column] >= ' ' && line[column] <= '~') {
+				while (next < length && line[next] >= ' ' && line[next] <= '~' &&
+				       palm_page_bold(page, row, next) == bold &&
+				       !palm_page_link(page, row, next, &field)) {
+					width += widths[(UInt8)line[next]];
+					++next;
+				}
+			}
+			WinDrawChars(line + column, next - column, x, y);
+			if (linked)
 				WinDrawLine(x, y + cell_height - 1, x + width - 1, y + cell_height - 1);
 			if (row == matched_row && column >= matched_column &&
 			    column < matched_column + find_length) {
@@ -246,6 +258,7 @@ static void draw_page(void)
 				WinInvertRectangle(&area, 0);
 			}
 			x += width;
+			column = next - 1;
 		}
 		if (font != stdFont)
 			FntSetFont(stdFont);

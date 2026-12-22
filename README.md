@@ -102,9 +102,9 @@ The screenshots show pElinks in [Frond](https://github.com/roge-rm/frond) with a
 
 ### Windows Mobile
 
-| Portrait, one toolbar row at the top | Landscape, two toolbar rows at the bottom |
+| Portrait, two toolbar rows at the top | Landscape, one toolbar row at the bottom |
 | --- | --- |
-| <img src="doc/screenshots/windows-mobile-portrait.png" alt="The HP 360LX Wikipedia section in portrait on Windows Mobile, with one toolbar row at the top" width="240"> | <img src="doc/screenshots/windows-mobile-landscape.png" alt="The same page reflowed in landscape on Windows Mobile, with two toolbar rows at the bottom" width="320"> |
+| <img src="doc/screenshots/windows-mobile-portrait.png" alt="The HP 360LX Wikipedia section in portrait on Windows Mobile, with two toolbar rows at the top" width="240"> | <img src="doc/screenshots/windows-mobile-landscape.png" alt="The same page reflowed in landscape on Windows Mobile, with one toolbar row at the bottom" width="320"> |
 
 ### Palm OS
 

@@ -383,33 +383,21 @@ static struct toolbar_button *toolbar_button(unsigned int command)
 #ifdef PELINKS_WINDOWS_MOBILE
 enum { TOOLBAR_SHORTCUT_COUNT = sizeof_array(toolbar_buttons) - 1 };
 
-static int mobile_toolbar_button_width(int width)
+static int mobile_shortcut_start(int width, unsigned int slot)
 {
-	if (!(toolbar_settings & TOOLBAR_TWO_ROWS))
-		return TOOLBAR_BUTTON_WIDTH;
-	return int_max(1, (width - 2 * TOOLBAR_INSET -
-			   (TOOLBAR_SHORTCUT_COUNT - 1) * TOOLBAR_GAP) / TOOLBAR_SHORTCUT_COUNT);
-}
+	int available = int_max(TOOLBAR_SHORTCUT_COUNT, width - 2 * TOOLBAR_INSET -
+				(TOOLBAR_SHORTCUT_COUNT - 1) * TOOLBAR_GAP);
 
-static int mobile_toolbar_left(int width, int button_width)
-{
-	int shortcut_width = TOOLBAR_SHORTCUT_COUNT * button_width +
-			     (TOOLBAR_SHORTCUT_COUNT - 1) * TOOLBAR_GAP;
-
-	return toolbar_settings & TOOLBAR_TWO_ROWS ?
-		int_max(0, (width - shortcut_width) / 2) : TOOLBAR_INSET;
+	return TOOLBAR_INSET + slot * TOOLBAR_GAP + slot * available / TOOLBAR_SHORTCUT_COUNT;
 }
 #endif
 
 static int header_buttons_start(int width)
 {
 #ifdef PELINKS_WINDOWS_MOBILE
-	int button_width = mobile_toolbar_button_width(width);
-
 	if (toolbar_settings & TOOLBAR_TWO_ROWS)
-		return mobile_toolbar_left(width, button_width) +
-		       (TOOLBAR_SHORTCUT_COUNT - 1) * (button_width + TOOLBAR_GAP);
-	return width - TOOLBAR_INSET - 2 * button_width - TOOLBAR_GAP;
+		return mobile_shortcut_start(width, TOOLBAR_SHORTCUT_COUNT - 1);
+	return width - TOOLBAR_INSET - 2 * TOOLBAR_BUTTON_WIDTH - TOOLBAR_GAP;
 #else
 	return width - int_min(TOOLBAR_BUTTON_WIDTH * sizeof_array(toolbar_buttons),
 			       width * 2 / 3) - 1;
@@ -686,14 +674,13 @@ static void show_address(const char *url)
 static void layout_address(int width, int height)
 {
 #ifdef PELINKS_WINDOWS_MOBILE
-	int button_width = mobile_toolbar_button_width(width);
-	int entry_start = mobile_toolbar_left(width, button_width);
+	int entry_start = TOOLBAR_INSET;
 	int right = header_buttons_start(width) - TOOLBAR_GAP;
 	int top = address_row_y(height) + 1;
 	int start;
 
 	if (!(toolbar_settings & TOOLBAR_TWO_ROWS))
-		entry_start += 2 * (button_width + TOOLBAR_GAP);
+		entry_start += 2 * (TOOLBAR_BUTTON_WIDTH + TOOLBAR_GAP);
 	start = entry_start;
 #else
 	int right = header_buttons_start(width) - 2;
@@ -2917,9 +2904,7 @@ static void layout_header(int width, int height)
 	int x = header_buttons_start(width);
 #ifdef PELINKS_WINDOWS_MOBILE
 	unsigned int slot = 0;
-	int button_width = mobile_toolbar_button_width(width);
-	int button_step = button_width + TOOLBAR_GAP;
-	int left = mobile_toolbar_left(width, button_width);
+	int button_step = TOOLBAR_BUTTON_WIDTH + TOOLBAR_GAP;
 	int two_rows = (toolbar_settings & TOOLBAR_TWO_ROWS) != 0;
 	int address_y = address_row_y(height);
 	int second_y = toolbar_settings & TOOLBAR_BOTTOM ? address_y - TOOLBAR_HEIGHT :
@@ -2934,14 +2919,22 @@ static void layout_header(int width, int height)
 #ifdef PELINKS_WINDOWS_MOBILE
 		struct toolbar_button *button = &toolbar_buttons[index];
 		int start, top = address_y;
+		int button_width = TOOLBAR_BUTTON_WIDTH;
 
-		if (button->command == COMMAND_GO || (!two_rows && button->command == COMMAND_BROWSE)) {
+		if (two_rows) {
+			unsigned int position = TOOLBAR_SHORTCUT_COUNT - 1;
+
+			if (button->command != COMMAND_GO) {
+				position = slot++;
+				top = second_y;
+			}
+			start = mobile_shortcut_start(width, position);
+			button_width = mobile_shortcut_start(width, position + 1) -
+				       start - TOOLBAR_GAP;
+		} else if (button->command == COMMAND_GO || button->command == COMMAND_BROWSE) {
 			start = x + (button->command == COMMAND_BROWSE ? button_step : 0);
-		} else if (two_rows) {
-			start = left + slot++ * button_step;
-			top = second_y;
 		} else if (index < 2) {
-			start = left + index * button_step;
+			start = TOOLBAR_INSET + index * button_step;
 		} else {
 			ShowWindow(button->window, SW_HIDE);
 			continue;
