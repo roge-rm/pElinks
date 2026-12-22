@@ -19,7 +19,7 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 | Palm OS 3.5 or newer with 68k support | 68k PRC | HTTP, Gopher, HTTPS through Pollen | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
 | Palm OS 5 or newer on ARM | ARM PRC | HTTP, Gopher, HTTPS, Gemini | Palm TX |
 | Windows CE 2.0 on SH-3 | Windows CE ZIP | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
-| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
+| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
 
 Everything was tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. On Windows Mobile:
 
