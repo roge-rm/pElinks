@@ -21,7 +21,7 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 | Windows CE 2.0 on SH-3 | Windows CE ZIP | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
 | Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
 
-Everything was tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. On Windows Mobile:
+The devices in the table were tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. On Windows Mobile:
 
 - Both systems opened and reflowed local HTML.
 - 6.5 Professional passed CAB installation and upgrade, HTTP browsing and HTTPS certificate checks.
@@ -57,7 +57,7 @@ For updates, use the included `pElinks.cab` to keep your HTTPS seed and bookmark
 
 ## Browse
 
-Tap an underlined link to follow it.
+Tap an underlined link to follow it. On Windows CE and Windows Mobile, the scrollbar appears when a page needs scrolling.
 
 | | Palm OS | Windows CE | Windows Mobile |
 | --- | --- | --- | --- |
@@ -79,7 +79,6 @@ The connection icon dials a saved Remote Networking profile.
 
 ### Windows Mobile
 
-- Use the scrollbar to move through a page.
 - The toolbar starts as one row at the top. In **Browse > Settings > Toolbar**, choose **Top** or **Bottom** and **One Row** or **Two Rows**. The second row adds Find, Bookmarks, Stop, File, Connect and Close shortcuts. pElinks saves both choices.
 - The page and toolbar fit the screen when you switch between portrait and landscape.
 

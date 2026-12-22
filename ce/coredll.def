@@ -44,6 +44,7 @@ EXPORTS
     GetOpenFileNameW @293 NONAME
     GetProcessHeap @304 NONAME
     GetSaveFileNameW @312 NONAME
+    GetScrollInfo @313 NONAME
     GetStockObject @314 NONAME
     GetSysColorBrush @320 NONAME
     GetSystemMetrics @325 NONAME
@@ -87,6 +88,7 @@ EXPORTS
     SetFilePointer @687 NONAME
     SetFocus @689 NONAME
     SetRect @717 NONAME
+    SetScrollInfo @720 NONAME
     SetTextColor @727 NONAME
     SetTimer @732 NONAME
     SetWindowLongW @734 NONAME

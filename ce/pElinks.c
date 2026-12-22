@@ -95,7 +95,9 @@
 #define COMMAND_PROFILE 200
 #define TAB_LIMIT 3
 #ifdef PELINKS_WINDOWS_MOBILE
-#define TOOLBAR_BUTTON_WIDTH 30
+#define TOOLBAR_BUTTON_WIDTH 28
+#define TOOLBAR_GAP 2
+#define TOOLBAR_INSET 1
 #else
 #define TOOLBAR_BUTTON_WIDTH 24
 #define COMPACT_ADDRESS_WIDTH 130
@@ -108,6 +110,7 @@
 #define FINISH_ADDRESS_EDIT (WM_APP + 2)
 #endif
 #define FORM_TEXT_LIMIT 341
+#define TEXT_RUN_LIMIT 64
 
 enum navigation {
 	NAV_RELAYOUT = -2,
@@ -141,11 +144,15 @@ static int columns = 72;
 static int rows = 16;
 static int cell_width = 8;
 static int cell_height = 12;
+static int fixed_pitch;
 static HFONT font;
 static WCHAR header_title[128] = APP_NAME;
 static int header_title_length = sizeof(APP_NAME) / sizeof(WCHAR) - 1;
 static HWND address_entry;
 static HWND address_button;
+/* Beside the page only, so the toolbar rows get the full width. */
+static HWND page_scroll;
+static int page_scroll_visible;
 static int address_editing;
 #ifdef PELINKS_WINDOWS_MOBILE
 static unsigned int toolbar_settings;
@@ -373,10 +380,36 @@ static struct toolbar_button *toolbar_button(unsigned int command)
 	return NULL;
 }
 
+#ifdef PELINKS_WINDOWS_MOBILE
+enum { TOOLBAR_SHORTCUT_COUNT = sizeof_array(toolbar_buttons) - 1 };
+
+static int mobile_toolbar_button_width(int width)
+{
+	if (!(toolbar_settings & TOOLBAR_TWO_ROWS))
+		return TOOLBAR_BUTTON_WIDTH;
+	return int_max(1, (width - 2 * TOOLBAR_INSET -
+			   (TOOLBAR_SHORTCUT_COUNT - 1) * TOOLBAR_GAP) / TOOLBAR_SHORTCUT_COUNT);
+}
+
+static int mobile_toolbar_left(int width, int button_width)
+{
+	int shortcut_width = TOOLBAR_SHORTCUT_COUNT * button_width +
+			     (TOOLBAR_SHORTCUT_COUNT - 1) * TOOLBAR_GAP;
+
+	return toolbar_settings & TOOLBAR_TWO_ROWS ?
+		int_max(0, (width - shortcut_width) / 2) : TOOLBAR_INSET;
+}
+#endif
+
 static int header_buttons_start(int width)
 {
 #ifdef PELINKS_WINDOWS_MOBILE
-	return width - TOOLBAR_BUTTON_WIDTH * (toolbar_settings & TOOLBAR_TWO_ROWS ? 1 : 2) - 1;
+	int button_width = mobile_toolbar_button_width(width);
+
+	if (toolbar_settings & TOOLBAR_TWO_ROWS)
+		return mobile_toolbar_left(width, button_width) +
+		       (TOOLBAR_SHORTCUT_COUNT - 1) * (button_width + TOOLBAR_GAP);
+	return width - TOOLBAR_INSET - 2 * button_width - TOOLBAR_GAP;
 #else
 	return width - int_min(TOOLBAR_BUTTON_WIDTH * sizeof_array(toolbar_buttons),
 			       width * 2 / 3) - 1;
@@ -462,18 +495,21 @@ static int address_row_y(int height)
 
 static void mobile_popup(HWND window, HMENU menu, unsigned int command)
 {
+	HWND button = toolbar_button(command)->window;
+	RECT bounds;
 	POINT point;
 	UINT flags = TPM_RIGHTALIGN;
 
-	point.x = TOOLBAR_BUTTON_WIDTH - 1;
+	GetClientRect(button, &bounds);
+	point.x = bounds.right - 1;
 	if (toolbar_settings & TOOLBAR_BOTTOM) {
 		point.y = 0;
 		flags |= TPM_BOTTOMALIGN;
 	} else {
-		point.y = TOOLBAR_HEIGHT - 1;
+		point.y = bounds.bottom - 1;
 		flags |= TPM_TOPALIGN;
 	}
-	ClientToScreen(toolbar_button(command)->window, &point);
+	ClientToScreen(button, &point);
 	TrackPopupMenuEx(menu, flags, point.x, point.y, window, NULL);
 }
 #endif
@@ -489,30 +525,48 @@ static void page_rectangle(HWND window, RECT *rectangle)
 #else
 	rectangle->top = int_min(rectangle->bottom, NAV_HEIGHT);
 #endif
+	rectangle->right = int_max(rectangle->left, rectangle->right - GetSystemMetrics(SM_CXVSCROLL));
 }
 
-#ifdef PELINKS_WINDOWS_MOBILE
 static void sync_page_scroll(HWND window)
 {
 	SCROLLINFO bar = { 0 };
+	int visible = scroll_limit() > 0;
+
+	if (visible != page_scroll_visible) {
+		page_scroll_visible = visible;
+		if (!visible) {
+			RECT gutter, client;
+
+			if (GetFocus() == page_scroll)
+				SetFocus(window);
+			ShowWindow(page_scroll, SW_HIDE);
+			page_rectangle(window, &gutter);
+			GetClientRect(window, &client);
+			gutter.left = gutter.right;
+			gutter.right = client.right;
+			InvalidateRect(window, &gutter, FALSE);
+		} else {
+			ShowWindow(page_scroll, SW_SHOWNA);
+		}
+	}
+	if (!visible)
+		return;
 
 	bar.cbSize = sizeof(bar);
 	bar.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
-	bar.nMax = page ? int_max(0, ce_page_height(page) - 1) : 0;
+	bar.nMax = ce_page_height(page) - 1;
 	bar.nPage = rows;
 	bar.nPos = current.top;
-	SetScrollInfo(window, SB_VERT, &bar, TRUE);
+	SetScrollInfo(page_scroll, SB_CTL, &bar, TRUE);
 }
-#endif
 
 static void refresh_page(HWND window)
 {
 	RECT rectangle;
 
 	current.top = int_max(0, int_min(current.top, scroll_limit()));
-#ifdef PELINKS_WINDOWS_MOBILE
 	sync_page_scroll(window);
-#endif
 	page_rectangle(window, &rectangle);
 	InvalidateRect(window, &rectangle, FALSE);
 }
@@ -595,9 +649,7 @@ static void scroll_page(HWND window, int old_top)
 	delta = old_top - current.top;
 	if (!delta)
 		return;
-#ifdef PELINKS_WINDOWS_MOBILE
 	sync_page_scroll(window);
-#endif
 	page_rectangle(window, &rectangle);
 	rectangle.bottom = int_min(rectangle.bottom, rectangle.top + rows * cell_height);
 
@@ -633,12 +685,18 @@ static void show_address(const char *url)
 
 static void layout_address(int width, int height)
 {
-	int right = header_buttons_start(width) - 2;
 #ifdef PELINKS_WINDOWS_MOBILE
-	int entry_start = toolbar_settings & TOOLBAR_TWO_ROWS ? 1 : TOOLBAR_BUTTON_WIDTH * 2 + 1;
-	int start = entry_start;
+	int button_width = mobile_toolbar_button_width(width);
+	int entry_start = mobile_toolbar_left(width, button_width);
+	int right = header_buttons_start(width) - TOOLBAR_GAP;
 	int top = address_row_y(height) + 1;
+	int start;
+
+	if (!(toolbar_settings & TOOLBAR_TWO_ROWS))
+		entry_start += 2 * (button_width + TOOLBAR_GAP);
+	start = entry_start;
 #else
+	int right = header_buttons_start(width) - 2;
 	int entry_start = 1;
 	int start = header_title_width(width) + 2;
 	int top = 1;
@@ -2680,6 +2738,13 @@ static WCHAR cell_glyph(const struct screen_char *cell)
 	return cell->data <= 0xffff ? (WCHAR)cell->data : 0xfffd;
 }
 
+static int cell_highlighted(int column, int row)
+{
+	return (current.active >= 0 && ce_page_link_has_cell(page, current.active, column, row)) ||
+	       (has_match && search_match.row == row && column >= search_match.column &&
+		column < search_match.column + search_match.width);
+}
+
 static void paint_images(HDC dc, const RECT *dirty, const RECT *page_area)
 {
 	HDC memory = NULL;
@@ -2728,8 +2793,12 @@ static void paint_page(HWND window)
 	RECT dirty = paint.rcPaint;
 	RECT blank = dirty;
 	RECT area;
-	int first_row, row_end, row;
+	WCHAR glyphs[TEXT_RUN_LIMIT];
+	int advances[TEXT_RUN_LIMIT];
+	int first_row, row_end, row, i;
 
+	for (i = 0; i < TEXT_RUN_LIMIT; ++i)
+		advances[i] = cell_width;
 	page_rectangle(window, &area);
 	first_row = int_max(0, dirty.top - area.top) / cell_height;
 	row_end = int_min(rows, (int_max(0, int_min(dirty.bottom, area.bottom) - area.top) +
@@ -2762,30 +2831,41 @@ static void paint_page(HWND window)
 		int first_column = int_max(0, dirty.left) / cell_width;
 		int column_end = int_min(int_min(columns, length),
 					 (dirty.right + cell_width - 1) / cell_width);
-		int column;
+		int column = first_column;
 		RECT rectangle;
 
 		rectangle.left = first_column * cell_width;
 		rectangle.top = area.top + row * cell_height;
 		rectangle.bottom = int_min(area.bottom, rectangle.top + cell_height);
-		for (column = first_column; column < column_end; ++column) {
+		while (column < column_end) {
 			const struct screen_char *cell = &cells[column];
-			WCHAR glyph = cell_glyph(cell);
-			unsigned int fore = cell->c.color[0] & 15;
-			unsigned int back = TERM_COLOR_BACKGROUND_16(cell->c.color);
-			int selected = (current.active >= 0 &&
-					ce_page_link_has_cell(page, current.active, column, document_row)) ||
-					(has_match && search_match.row == document_row &&
-					 column >= search_match.column &&
-					 column < search_match.column + search_match.width);
+			int fore = cell->c.color[0] & 15;
+			int back = TERM_COLOR_BACKGROUND_16(cell->c.color);
+			int selected = cell_highlighted(column, document_row);
+			int count = 1;
 
-			rectangle.right = rectangle.left + cell_width;
+			glyphs[0] = cell_glyph(cell);
+			/* Draw plain text together and keep other glyphs clipped to their cells. */
+			if (fixed_pitch && !selected && glyphs[0] >= ' ' && glyphs[0] <= '~') {
+				while (count < TEXT_RUN_LIMIT && column + count < column_end) {
+					const struct screen_char *next = &cells[column + count];
+					WCHAR glyph = cell_glyph(next);
+
+					if (glyph < ' ' || glyph > '~' || (next->c.color[0] & 15) != fore ||
+					    TERM_COLOR_BACKGROUND_16(next->c.color) != back ||
+					    cell_highlighted(column + count, document_row))
+						break;
+					glyphs[count++] = glyph;
+				}
+			}
+			rectangle.right = rectangle.left + count * cell_width;
 			SetTextColor(dc, selected ? RGB(255, 255, 255) : ce_colour(fore));
 			SetBkColor(dc, selected ? RGB(0, 0, 0) :
 				   (back == 7 ? RGB(255, 255, 255) : ce_colour(back)));
 			ExtTextOut(dc, rectangle.left, rectangle.top, ETO_OPAQUE | ETO_CLIPPED,
-				   &rectangle, &glyph, 1, NULL);
+				   &rectangle, glyphs, count, count > 1 ? advances : NULL);
 			rectangle.left = rectangle.right;
+			column += count;
 		}
 		rectangle.left = int_max(dirty.left, rectangle.left);
 		rectangle.right = dirty.right;
@@ -2814,6 +2894,10 @@ static int create_controls(HWND window)
 				      0, 0, 0, 0, window, (HMENU)COMMAND_ADDRESS, NULL, NULL);
 	if (!address_entry || !address_button)
 		return 0;
+	page_scroll = CreateWindow(L"SCROLLBAR", L"", WS_CHILD | SBS_VERT,
+				   0, 0, 0, 0, window, NULL, NULL, NULL);
+	if (!page_scroll)
+		return 0;
 	for (index = 0; index < sizeof_array(toolbar_buttons); ++index) {
 		struct toolbar_button *button = &toolbar_buttons[index];
 
@@ -2833,7 +2917,9 @@ static void layout_header(int width, int height)
 	int x = header_buttons_start(width);
 #ifdef PELINKS_WINDOWS_MOBILE
 	unsigned int slot = 0;
-	unsigned int count = sizeof_array(toolbar_buttons) - 1;
+	int button_width = mobile_toolbar_button_width(width);
+	int button_step = button_width + TOOLBAR_GAP;
+	int left = mobile_toolbar_left(width, button_width);
 	int two_rows = (toolbar_settings & TOOLBAR_TWO_ROWS) != 0;
 	int address_y = address_row_y(height);
 	int second_y = toolbar_settings & TOOLBAR_BOTTOM ? address_y - TOOLBAR_HEIGHT :
@@ -2847,23 +2933,20 @@ static void layout_header(int width, int height)
 	for (index = 0; index < sizeof_array(toolbar_buttons); ++index) {
 #ifdef PELINKS_WINDOWS_MOBILE
 		struct toolbar_button *button = &toolbar_buttons[index];
-		int start, end, top = address_y;
+		int start, top = address_y;
 
 		if (button->command == COMMAND_GO || (!two_rows && button->command == COMMAND_BROWSE)) {
-			start = x + (button->command == COMMAND_BROWSE ? TOOLBAR_BUTTON_WIDTH : 0);
-			end = start + TOOLBAR_BUTTON_WIDTH;
+			start = x + (button->command == COMMAND_BROWSE ? button_step : 0);
 		} else if (two_rows) {
-			start = 1 + slot * (width - 2) / count;
-			end = 1 + ++slot * (width - 2) / count;
+			start = left + slot++ * button_step;
 			top = second_y;
 		} else if (index < 2) {
-			start = 1 + index * TOOLBAR_BUTTON_WIDTH;
-			end = start + TOOLBAR_BUTTON_WIDTH;
+			start = left + index * button_step;
 		} else {
 			ShowWindow(button->window, SW_HIDE);
 			continue;
 		}
-		MoveWindow(button->window, start, top + 1, int_max(1, end - start - 2),
+		MoveWindow(button->window, start, top + 1, button_width,
 			   TOOLBAR_HEIGHT - 2, TRUE);
 		ShowWindow(button->window, SW_SHOWNA);
 #else
@@ -2930,6 +3013,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		if (GetTextMetrics(dc, &metrics)) {
 			cell_width = int_max(1, metrics.tmAveCharWidth);
 			cell_height = int_max(1, metrics.tmHeight + metrics.tmExternalLeading);
+			fixed_pitch = !(metrics.tmPitchAndFamily & TMPF_FIXED_PITCH) && !metrics.tmOverhang;
 		}
 		if (original)
 			SelectObject(dc, original);
@@ -2938,19 +3022,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	}
 	case WM_SIZE: {
 		int width = LOWORD(lparam);
-		int new_width = int_max(10, width / cell_width);
 		int height = HIWORD(lparam);
-#ifdef PELINKS_WINDOWS_MOBILE
 		RECT area;
-#else
+#ifndef PELINKS_WINDOWS_MOBILE
+		int new_width;
 		int saved = finish_form_edit(window, 1);
 #endif
 
 		layout_header(width, height);
-#ifdef PELINKS_WINDOWS_MOBILE
 		page_rectangle(window, &area);
+		MoveWindow(page_scroll, area.right, area.top, width - area.right,
+			   area.bottom - area.top, TRUE);
 		rows = int_max(1, (area.bottom - area.top) / cell_height);
-		columns = new_width;
+#ifdef PELINKS_WINDOWS_MOBILE
+		columns = int_max(10, (area.right - area.left) / cell_width);
 		if (page && columns != ce_page_render_width(page)) {
 			if (page_modal_depth)
 				deferred_relayout = 1;
@@ -2960,7 +3045,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		if (form_entry)
 			position_form_entry(window);
 #else
-		rows = int_max(1, (height - NAV_HEIGHT) / cell_height);
+		new_width = int_max(10, (area.right - area.left) / cell_width);
 		if (new_width != columns) {
 			columns = new_width;
 			if (page && page_modal_depth)
@@ -3008,6 +3093,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 	case WM_SETTINGCHANGE:
 		resize_mobile_window(window);
 		return 0;
+#endif
 	case WM_VSCROLL: {
 		int old_top = current.top;
 
@@ -3021,13 +3107,18 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		case SB_PAGEDOWN: current.top += int_max(1, rows - 1); break;
 		case SB_TOP: current.top = 0; break;
 		case SB_BOTTOM: current.top = scroll_limit(); break;
+		case SB_ENDSCROLL:
+			/* A tap gives the bar focus; hand it back so the keys keep working. */
+			if (GetFocus() == page_scroll)
+				SetFocus(window);
+			return 0;
 		case SB_THUMBPOSITION:
 		case SB_THUMBTRACK: {
 			SCROLLINFO bar = { 0 };
 
 			bar.cbSize = sizeof(bar);
 			bar.fMask = SIF_TRACKPOS;
-			if (GetScrollInfo(window, SB_VERT, &bar))
+			if (GetScrollInfo(page_scroll, SB_CTL, &bar))
 				current.top = bar.nTrackPos;
 			else
 				current.top = HIWORD(wparam);
@@ -3038,7 +3129,6 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		scroll_page(window, old_top);
 		return 0;
 	}
-#endif
 	case WM_DRAWITEM: {
 		const DRAWITEMSTRUCT *item = (const DRAWITEMSTRUCT *)lparam;
 		struct toolbar_button *button = item->CtlType == ODT_BUTTON ? toolbar_button(item->CtlID) : NULL;
@@ -3427,7 +3517,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 		return 1;
 
 #ifdef PELINKS_WINDOWS_MOBILE
-	style |= WS_VSCROLL;
 	ce_mobile_work_area(&area, (toolbar_settings & TOOLBAR_BOTTOM) != 0);
 #else
 	if (!SystemParametersInfo(SPI_GETWORKAREA, 0, &area, 0)) {
