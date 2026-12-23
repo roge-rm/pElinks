@@ -101,6 +101,12 @@ The screenshots show pElinks in [Frond](https://github.com/roge-rm/frond) with a
 | --- |
 | <img src="doc/screenshots/ce-view-menu.png" alt="Browse > View with Show Images, Use Page Styles and Load External Stylesheets" width="640"> |
 
+### HP Jornada 720
+
+| Wikipedia over HTTPS |
+| --- |
+| <img src="doc/screenshots/jornada-720.png" alt="The 360LX section of Wikipedia over HTTPS on the HP Jornada 720" width="640"> |
+
 ### Windows Mobile
 
 | Portrait, two toolbar rows at the top | Landscape, one toolbar row at the bottom |
