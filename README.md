@@ -20,11 +20,11 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 | Palm OS 5 or newer on ARM | ARM PRC | HTTP, Gopher, HTTPS, Gemini | Palm TX |
 | Windows CE 2.0 on SH-3 | Windows CE ZIP | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
 | Windows CE 2.11 and 3.0 on StrongARM Handheld PCs, including Handheld PC 2000 | Handheld PC ARM ZIP | HTTP, HTTPS, Gopher, Gemini | HP Jornada 720 and 820 |
-| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
+| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE, Windows Mobile 5 and Windows Mobile 6.5 Professional |
 
 The devices in the table were tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. The Jornada 728 uses the same download as the 720. On Windows Mobile:
 
-- Both systems opened and reflowed local HTML.
+- All three systems opened and reflowed local HTML.
 - 6.5 Professional passed CAB installation and upgrade, HTTP browsing and HTTPS certificate checks.
 - 6.5 Professional kept a typed address during rotation and restored the bottom, two-row toolbar after a restart. The bottom toolbar stayed above the on-screen keyboard.
 
