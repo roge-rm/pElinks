@@ -19,7 +19,7 @@ struct ce_dns_query {
 
 static LONG dns_workers;
 
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 int ce_net_startup(void)
 {
 	WSADATA data;

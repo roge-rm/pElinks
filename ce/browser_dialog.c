@@ -74,6 +74,7 @@ struct browser_dialog {
 	int removable;
 #ifdef PELINKS_WINDOWS_MOBILE
 	int width, height;
+	WNDPROC value_proc;
 #endif
 };
 
@@ -150,6 +151,25 @@ static void layout_dialog_controls(HWND dialog, const struct browser_dialog *dat
 }
 #endif
 
+#ifdef PELINKS_WINDOWS_MOBILE
+/* Windows Mobile gives Enter to the text or list, and neither one presses the default button. */
+static LRESULT CALLBACK value_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+{
+	HWND dialog = GetParent(window);
+	struct browser_dialog *data = (struct browser_dialog *)GetWindowLong(dialog, DWL_USER);
+
+	if (message == WM_KEYDOWN && wp == VK_RETURN) {
+		/* A key held since the last dialog or the page doesn't count. */
+		if (!(lp & KEY_REPEATED))
+			SendMessage(dialog, WM_COMMAND, IDOK, (LPARAM)GetDlgItem(dialog, IDOK));
+		return 0;
+	}
+	if (message == WM_CHAR && wp == '\r')
+		return 0;
+	return CallWindowProc(data->value_proc, window, message, wp, lp);
+}
+#endif
+
 static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
 {
 	struct browser_dialog *data;
@@ -196,6 +216,8 @@ static BOOL CALLBACK dialog_proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
 #endif
 		SetFocus(value);
 #ifdef PELINKS_WINDOWS_MOBILE
+		if (!data->multiline)
+			data->value_proc = (WNDPROC)SetWindowLong(value, GWL_WNDPROC, (LONG)value_proc);
 		if (data->text)
 			ce_mobile_keyboard(1);
 #endif

@@ -56,12 +56,27 @@ static char *type_charset(char *type)
 	return charset;
 }
 
+int ce_charset_declared(char *header, char *source, unsigned int length, int text)
+{
+	struct string head;
+	enum cp_status status = CP_STATUS_ASSUMED;
+	int utf8 = get_cp_index("UTF-8");
+	int declared = -1;
+
+	if (!init_string(&head))
+		return -1;
+	if (header)
+		add_to_string(&head, header);
+	if (!text)
+		scan_http_equiv(source, source + length, &head, NULL, utf8);
+	get_convert_table(head.source, utf8, utf8, &declared, &status, 0);
+	done_string(&head);
+	return status == CP_STATUS_ASSUMED ? -1 : declared;
+}
+
 /* Returns 1 if the page needs a tag to be read in this charset without its header. */
 static int needs_tag(char *body, unsigned int length, const char *charset)
 {
-	struct string head;
-	enum cp_status status;
-	int utf8 = get_cp_index("UTF-8");
 	int wanted = get_cp_index(charset);
 	int declared;
 
@@ -70,13 +85,9 @@ static int needs_tag(char *body, unsigned int length, const char *charset)
 		return 0;
 	if (length >= 2 && (!memcmp(body, "\xff\xfe", 2) || !memcmp(body, "\xfe\xff", 2)))
 		return 0;
-	if (!init_string(&head))
-		return 0;
-	scan_http_equiv(body, body + length, &head, NULL, utf8);
-	get_convert_table(head.source, utf8, utf8, &declared, &status, 0);
-	done_string(&head);
+	declared = ce_charset_declared(NULL, body, length, 0);
 	/* The page's own charset is used if the header's isn't known. */
-	return status == CP_STATUS_ASSUMED || (wanted >= 0 && declared != wanted);
+	return declared < 0 || (wanted >= 0 && declared != wanted);
 }
 
 /* After the head tag if there is one, and never ahead of a doctype. */

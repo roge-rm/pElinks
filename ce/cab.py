@@ -127,8 +127,8 @@ def build(args):
     with ZipFile(args.portable) as portable:
         files = {name: portable.read(name) for name in ("pElinks.exe", "pElinks.ca")}
         target = check_executable(files["pElinks.exe"])
-        if target == "mobile":
-            args.inf = HERE / "pElinks-mobile.inf"
+        if target in ("mobile", "hpcarm"):
+            args.inf = HERE / f"pElinks-{target}.inf"
             default_prefix = ".wine-evc3-mobile"
             default_cabwiz = (r"C:\evc3\POCKTSDK\PROGRAM FILES\SUPPORT\ACTIVESYNCSDK"
                               r"\WINDOWS CE APPLICATION INSTALLATION\CABWIZ\CABWIZ.EXE")

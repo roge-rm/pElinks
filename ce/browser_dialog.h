@@ -14,6 +14,9 @@ int ce_browser_choose(HWND owner, HINSTANCE instance, const WCHAR *title,
 #define WM_DISPLAYCHANGE 0x007e
 #endif
 
+/* In the lParam of WM_KEYDOWN, when the key was down already. */
+#define KEY_REPEATED 0x40000000
+
 void ce_mobile_work_area(RECT *area, int reserve_sip_button);
 void ce_mobile_keyboard(int show);
 void ce_mobile_fit_dialog(HWND dialog, int width, int height);

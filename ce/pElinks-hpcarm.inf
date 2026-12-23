@@ -1,0 +1,37 @@
+[Version]
+Signature="$Windows NT$"
+Provider="rmrf"
+CESignature="$Windows CE$"
+
+[CEStrings]
+AppName="pElinks"
+InstallDir=%CE1%\%AppName%
+
+[CEDevice]
+ProcessorType=2577
+VersionMin=2.11
+VersionMax=3.00
+UnsupportedPlatforms="Palm PC2","PocketPC"
+
+[DefaultInstall]
+CopyFiles=Files.App
+CEShortcuts=Links
+
+[SourceDisksNames]
+1=,"pElinks",,.
+
+[SourceDisksFiles]
+pElinks.exe=1
+pElinks.ca=1
+
+[DestinationDirs]
+Files.App=0,%InstallDir%
+Links=0,\Windows\Programs
+DefaultDestDir=0,%InstallDir%
+
+[Files.App]
+pElinks.exe,,,0
+pElinks.ca,,,0
+
+[Links]
+pElinks,0,pElinks.exe

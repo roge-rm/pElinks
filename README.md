@@ -8,7 +8,7 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 
 ## Quick start
 
-1. Download the Palm OS PRC, Windows CE ZIP or Windows Mobile ZIP from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest), the [PDA apps listing](https://hunke.ws/pda/#pelinks) or the [plain HTTP downloads](http://hunke.ws/pda/lite/pelinks.html).
+1. Download the Palm OS PRC, or the ZIP for Windows CE, Handheld PC on ARM or Windows Mobile, from [GitHub Releases](https://github.com/roge-rm/pElinks/releases/latest), the [PDA apps listing](https://hunke.ws/pda/#pelinks) or the [plain HTTP downloads](http://hunke.ws/pda/lite/pelinks.html).
 2. [Install it](#install) on your device.
 3. Set up your connection and [enter an address](#browse).
 
@@ -19,9 +19,10 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 | Palm OS 3.5 or newer with 68k support | 68k PRC | HTTP, Gopher, HTTPS through Pollen | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
 | Palm OS 5 or newer on ARM | ARM PRC | HTTP, Gopher, HTTPS, Gemini | Palm TX |
 | Windows CE 2.0 on SH-3 | Windows CE ZIP | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
+| Windows CE 2.11 and 3.0 on StrongARM Handheld PCs, including Handheld PC 2000 | Handheld PC ARM ZIP | HTTP, HTTPS, Gopher, Gemini | HP Jornada 720 and 820 |
 | Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE and Windows Mobile 6.5 Professional |
 
-The devices in the table were tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. On Windows Mobile:
+The devices in the table were tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. The Jornada 728 uses the same download as the 720. On Windows Mobile:
 
 - Both systems opened and reflowed local HTML.
 - 6.5 Professional passed CAB installation and upgrade, HTTP browsing and HTTPS certificate checks.
@@ -39,7 +40,7 @@ For HTTPS through Pollen, choose **Paired** or **Plain IR** in **Prefs > Setting
 
 ### Windows CE
 
-1. Extract the Windows CE ZIP and run this command on your computer:
+1. Extract the Windows CE ZIP, or the Handheld PC ARM ZIP for a Jornada 720, 728 or 820, and run this command on your computer:
 
    ```sh
    python3 make-cab.py personalize pElinks-private.cab
@@ -75,7 +76,7 @@ Tap an underlined link to follow it. On Windows CE and Windows Mobile, the scrol
 
 ### Windows CE
 
-The connection icon dials a saved Remote Networking profile.
+The connection icon dials a saved Remote Networking profile. Images are in colour on the Jornadas.
 
 ### Windows Mobile
 

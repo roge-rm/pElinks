@@ -17,6 +17,20 @@ CE_DEFS = /DARM /D_ARM_ /DUNDER_CE=300 /D_WIN32_WCE=300 /DWIN32_PLATFORM_PSPC=30
 CE_CPP_TARGET = -DPELINKS_WINDOWS_MOBILE
 CE_LINK_LIBS = "$(CE_LIB)\COREDLL.LIB" "$(CE_LIB)\WINSOCK.LIB" "$(CE_LIB)\AYGSHELL.LIB" \
 	"$(CE_LIB)\CORELIBC.LIB"
+else ifeq ($(CE_TARGET),hpcarm)
+CE_PREFIX ?= $(HOME)/.wine-evc3-mobile
+CE_BIN = C:\evc3\WCE\WCE300\BIN
+# One program for Handheld PC Pro (Windows CE 2.11) and Handheld PC 2000 (3.0). Their
+# SDKs here have no ARM libraries, so these are from the Pocket PC one.
+CE_INC = C:\evc3\cd2\HPC30SDK\INCLUDE
+CE_LIB = C:\evc3\POCKTSDK\PROGRAM FILES\LIB\ARM
+OUT = build/hpcarm
+CE_MACHINE = ARM
+CE_SUBSYSTEM = 2.11
+CE_COMPILER = CLARM.EXE
+CE_DEFS = /DARM /D_ARM_ /DUNDER_CE=211 /D_WIN32_WCE=211 /DPELINKS_COLOUR_IMAGES /QRarch4
+CE_CPP_TARGET = -DPELINKS_COLOUR_IMAGES
+CE_LINK_LIBS = "$(CE_LIB)\COREDLL.LIB" "$(CE_LIB)\WINSOCK.LIB" "$(CE_LIB)\CORELIBC.LIB"
 else
 CE_PREFIX ?= $(HOME)/.wine-evc3
 CE_BIN = C:\evc3\cd1\WCE\WCE200\BIN
@@ -26,6 +40,7 @@ CE_MACHINE = SH3
 CE_SUBSYSTEM = 2.00
 CE_COMPILER = SHCL.EXE
 CE_DEFS = /DSHx /DSH3 /D_SH3_ /DUNDER_CE=200 /D_WIN32_WCE=200
+CE_CPP_TARGET = -DSH3
 CE_ARCH_OBJECTS = $(OUT)/arith.obj
 CE_IMPORTS = $(OUT)/coredll.lib $(OUT)/winsock.lib
 endif
@@ -50,10 +65,11 @@ ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 
 NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj support.obj net.obj net_ras.obj \
 	library.obj gemini_pins.obj image_bitmap.obj browser_dialog.obj browser_edit.obj \
-	browser_find.obj browser_history.obj browser_instance.obj browser_memory.obj browser_network.obj \
+	browser_find.obj browser_history.obj browser_instance.obj browser_memory.obj browser_network.obj browser_place.obj \
 	browser_save.obj browser_state.obj browser_text.obj browser_toolbar.obj browser_xbel.obj) $(CE_ARCH_OBJECTS)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
-	ce/alternate.c ce/browser_charset.c ce/browser_cookie.c ce/browser_form.c ce/browser_styles.c ce/image_decode.c)
+	ce/alternate.c ce/browser_charset.c ce/browser_cookie.c ce/browser_form.c ce/browser_styles.c \
+	ce/image_decode.c ce/japanese.c)
 CONVERTER = ce/build-tools/c99to89.py
 
 .DEFAULT_GOAL := all

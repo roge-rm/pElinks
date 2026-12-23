@@ -9,7 +9,7 @@ CFLAGS = -std=gnu99 -g -O1 -w -fpermissive -Werror=implicit-function-declaration
 	-DHAVE_CONFIG_H -include unistd.h -I. -I$(ROOT)/ce -I$(SRC)
 LDFLAGS = -fsanitize=address,undefined -Wl,--gc-sections
 
-TESTS = header wire cookie http gemini state save xbel platform form charset text history instance
+TESTS = header wire cookie http gemini state save xbel platform form charset text history instance japanese place image
 CORE = $(wildcard $(SRC)/document/css/*.c $(SRC)/document/html/*.c $(SRC)/document/html/parser/*.c) \
 	$(addprefix $(SRC)/,document/docdata.c document/document.c document/format.c document/forms.c \
 	document/options.c document/refresh.c document/renderer.c document/plain/renderer.c \
@@ -18,7 +18,8 @@ CORE = $(wildcard $(SRC)/document/css/*.c $(SRC)/document/html/*.c $(SRC)/docume
 	util/conv.c util/hash.c util/memlist.c util/scanner.c util/snprintf.c util/string.c util/time.c)
 APP = $(addprefix $(ROOT)/ce/,http.c http_wire.c http_gzip.c alternate.c browser_cookie.c \
 	browser_state.c gemini_pins.c \
-	browser_charset.c browser_form.c browser_history.c browser_instance.c browser_styles.c browser_text.c document.c)
+	browser_charset.c browser_form.c browser_history.c browser_instance.c \
+	browser_place.c browser_styles.c browser_text.c document.c japanese.c)
 SHARED = fake_windows.c fake_net.c fake_support.c
 objects = $(patsubst %.c,$(OUT)/%.o,$(1:$(ROOT)/%=%))
 

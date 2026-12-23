@@ -9,6 +9,7 @@
 #include "util/string.h"
 
 #include "alternate.h"
+#include "japanese.h"
 #include "library.h"
 
 #define ALT_HOST_LIMIT 253
@@ -616,9 +617,17 @@ static void convert_response(struct ce_alternate_request *request, int gemtext)
 			}
 		}
 		if (charset >= 0 && charset != utf8) {
-			struct conv_table *table = get_translation_table(charset, utf8);
+			enum ce_japanese japanese = ce_japanese_charset(charset);
 
-			converted = convert_string(table, text, length, utf8, CSM_NONE, &length, NULL, NULL);
+			if (japanese) {
+				unsigned int size = 0;
+
+				converted = ce_japanese_decode(japanese, text, length, &size);
+				length = size;
+			} else {
+				converted = convert_string(get_translation_table(charset, utf8), text, length,
+							   utf8, CSM_NONE, &length, NULL, NULL);
+			}
 			if (!converted) {
 				fail(request, CE_HTTP_NO_MEMORY);
 				return;

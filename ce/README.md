@@ -139,6 +139,18 @@ generate a new one for each device. pElinks updates it before an HTTPS
 connection, so it needs write access to that file. Set the date and time
 on the 360LX before using HTTPS.
 
+## Build for the HP Jornada 720, 728 and 820
+
+One ARM executable runs on Windows CE 2.11 and 3.0. It uses the same tools as
+the [Windows Mobile build](#build-for-windows-mobile).
+
+```sh
+make -f ce/Makefile CE_TARGET=hpcarm
+```
+
+The executable is `build/hpcarm/pElinks.exe`. Package it with `ce/package.py`
+and `ce/cab.py` as for the other builds.
+
 ## Build for Windows Mobile
 
 The ARM build targets Windows Mobile 2003 through 6.5 on touchscreen

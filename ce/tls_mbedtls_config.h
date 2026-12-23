@@ -85,7 +85,7 @@
 #define MBEDTLS_SSL_IN_CONTENT_LEN 16384
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 4096
 
-#ifndef PELINKS_WINDOWS_MOBILE
+#ifdef SH3
 unsigned long ce_tls_mla(unsigned long *destination, unsigned long source,
 			 unsigned long factor, unsigned long carry);
 #define MULADDC_X1_INIT

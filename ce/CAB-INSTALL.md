@@ -1,7 +1,8 @@
 # Install pElinks from a CAB
 
-Use the HP 360LX ZIP on Windows CE 2.0 on SH-3. Use the Windows Mobile ZIP
-on ARM touchscreen devices running Windows Mobile 2003 through 6.5.
+Use the HP 360LX ZIP on Windows CE 2.0 on SH-3. Use the Handheld PC ARM ZIP
+on the HP Jornada 720, 728 and 820. Use the Windows Mobile ZIP on ARM
+touchscreen devices running Windows Mobile 2003 through 6.5.
 
 ## First install
 
@@ -28,7 +29,7 @@ Close pElinks and open the included `pElinks.cab` on the handheld. Confirm
 reinstall and select the same folder. Choose Yes To All if asked to
 replace files. The update preserves the seed and bookmarks.
 
-To remove pElinks, use Remove Programs in Control Panel on the 360LX
+To remove pElinks, use Remove Programs in Control Panel on a Handheld PC
 or in Start > Settings > System on Windows Mobile.
 
 If your ZIP includes a `portable` folder, its `INSTALL.md` explains how

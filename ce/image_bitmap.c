@@ -1,7 +1,40 @@
 #include <windows.h>
+#include <string.h>
 
 #include "image_bitmap.h"
 
+#ifdef PELINKS_COLOUR_IMAGES
+HBITMAP ce_image_bitmap(const unsigned char *pixels, int width, int height)
+{
+	struct {
+		BITMAPINFOHEADER header;
+		DWORD masks[3];
+	} info = { 0 };
+	unsigned char *bits;
+	HBITMAP bitmap;
+	int stride = (width * 2 + 3) & ~3;
+	int y;
+
+	info.header.biSize = sizeof(info.header);
+	info.header.biWidth = width;
+	info.header.biHeight = height;
+	info.header.biPlanes = 1;
+	info.header.biBitCount = 16;
+	info.header.biCompression = BI_BITFIELDS;
+	info.header.biSizeImage = stride * height;
+	info.masks[0] = 0xf800;
+	info.masks[1] = 0x07e0;
+	info.masks[2] = 0x001f;
+	bitmap = CreateDIBSection(NULL, (const BITMAPINFO *)&info, DIB_RGB_COLORS,
+				  (void **)&bits, NULL, 0);
+	if (!bitmap)
+		return NULL;
+	/* DIB rows run bottom-up. */
+	for (y = 0; y < height; ++y)
+		memcpy(bits + (height - y - 1) * stride, pixels + y * width * 2, width * 2);
+	return bitmap;
+}
+#else
 HBITMAP ce_image_bitmap(const unsigned char *grey, int width, int height)
 {
 	static const unsigned char threshold[4][4] = {
@@ -53,3 +86,4 @@ HBITMAP ce_image_bitmap(const unsigned char *grey, int width, int height)
 	}
 	return bitmap;
 }
+#endif

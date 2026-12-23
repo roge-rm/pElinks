@@ -20,6 +20,7 @@
 #include "browser_form.h"
 #include "browser_memory.h"
 #include "browser_styles.h"
+#include "japanese.h"
 #include "library.h"
 
 #include "document.h"
@@ -30,6 +31,8 @@ struct ce_page {
 	struct ce_form_edit *edits;
 	struct ce_inline_image images[CE_PAGE_IMAGE_LIMIT];
 	int image_count;
+	/* What forms are sent in. */
+	int charset;
 #ifdef PELINKS_WINDOWS_MOBILE
 	char *local_source;
 	unsigned int local_length;
@@ -122,6 +125,27 @@ static int is_text_file(const char *url)
 	return length > 4 && !c_strncasecmp(url + length - 4, ".txt", 4);
 }
 
+/* The page was turned into UTF-8 to read it, but its site expects its own characters back. */
+static void restore_addresses(struct document *document, enum ce_japanese japanese)
+{
+	struct form *form;
+	int index;
+
+	for (index = 0; index < document->nlinks; ++index) {
+		struct link *link = &document->links[index];
+		char *address = link->where ? ce_japanese_address(japanese, link->where) : NULL;
+
+		if (address)
+			mem_free_set(&link->where, address);
+	}
+	foreach (form, document->forms) {
+		char *address = form->action ? ce_japanese_address(japanese, form->action) : NULL;
+
+		if (address)
+			mem_free_set(&form->action, address);
+	}
+}
+
 struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned int length,
 			       int width, int height, int show_images, int use_css,
 			       struct ce_stylesheets *stylesheets)
@@ -129,6 +153,8 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	struct ce_page *page = calloc(1, sizeof(*page));
 	struct document_options options = { 0 };
 	struct string buffer;
+	enum ce_japanese japanese;
+	char *converted = NULL;
 	char *type;
 	int index;
 
@@ -180,8 +206,23 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 		options.plain = 1;
 	free(type);
 
+	/* ELinks has no tables for these, so it gets the page in UTF-8. */
+	page->charset = ce_charset_declared(header, source, length, options.plain);
+	japanese = ce_japanese_charset(page->charset);
+	if (japanese) {
+		converted = ce_japanese_decode(japanese, source, length, &length);
+		if (!converted) {
+			ce_close_page(page);
+			return NULL;
+		}
+		source = converted;
+		options.assume_cp = options.cp;
+		options.hard_assume = 1;
+	}
+
 	page->document = init_document(&page->entry, &options);
 	if (!page->document) {
+		free(converted);
 		ce_close_page(page);
 		return NULL;
 	}
@@ -194,11 +235,16 @@ struct ce_page *ce_render_page(char *url, char *header, char *source, unsigned i
 	else
 		render_html_document(&page->entry, page->document, &buffer);
 	page->entry.head = NULL;
+	free(converted);
+	if (!japanese)
+		page->charset = page->document->cp;
 	/* A failed render can leave forms and links half made. */
 	if (ce_heap_render_failed()) {
 		ce_close_page(page);
 		return NULL;
 	}
+	if (japanese)
+		restore_addresses(page->document, japanese);
 	locate_inline_images(page);
 	sort_links(page->document);
 	for (index = 0; index < page->document->nlinks; ++index) {
@@ -512,15 +558,15 @@ void ce_page_form_reset(struct ce_page *page, const struct el_form_control *cont
 int ce_page_form_submit(const struct ce_page *page, const struct el_form_control *control,
 			struct ce_form_submission *submission)
 {
-	return ce_form_submit(page->edits, control, page->document->cp, submission);
+	return ce_form_submit(page->edits, control, page->charset, submission);
 }
 
-#ifdef PELINKS_WINDOWS_MOBILE
 int ce_page_render_width(const struct ce_page *page)
 {
 	return page->document->options.document_width;
 }
 
+#ifdef PELINKS_WINDOWS_MOBILE
 void ce_page_take_local_source(struct ce_page *page, char *source, unsigned int length)
 {
 	free(page->local_source);

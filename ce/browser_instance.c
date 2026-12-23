@@ -19,9 +19,8 @@ static int find_first(HWND *window)
 	return 1;
 }
 #else
-/* The CE 2.0 ROM ordinals for CreateMutex and FindWindow aren't known. An open
- * file does the job of the mutex and holds the window handle. The second file
- * is for when another program has the first one open. */
+/* An open file marks the running copy and holds its window handle. The second
+ * file is for when another program has the first one open. */
 static const WCHAR *const lock_paths[] = {
 	L"\\My Documents\\pElinks\\running", L"\\My Documents\\pElinks\\running2"
 };

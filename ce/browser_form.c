@@ -13,6 +13,7 @@
 #include "util/string.h"
 
 #include "browser_form.h"
+#include "japanese.h"
 #include "compat/stdlib_extra.h"
 
 #define EDIT_LIMIT 64
@@ -240,6 +241,7 @@ const char *ce_form_file_name(const char *path)
 
 struct multipart {
 	char boundary[48];
+	enum ce_japanese japanese;
 	enum ce_form_upload_error error;
 };
 
@@ -257,6 +259,12 @@ static int append_parameter(struct string *out, struct multipart *form, const ch
 	for (; *value; ++value) {
 		const char *escape = NULL;
 
+		/* The second byte of a pair can look like a backslash. */
+		if (form->japanese == CE_SHIFT_JIS && ce_shift_jis_lead(*value) && value[1]) {
+			if (!append_part(out, form, value++, 2))
+				return 0;
+			continue;
+		}
 		switch (*value) {
 		case '\r': escape = "%0D"; break;
 		case '\n': escape = "%0A"; break;
@@ -313,11 +321,14 @@ static int append_multipart(struct string *out, struct multipart *form,
 	if (path) {
 		char *bytes = NULL;
 		unsigned int length = 0;
-		int success;
+		const char *file = ce_form_file_name(path);
+		char *encoded = form->japanese ? ce_japanese_encode(form->japanese, file) : NULL;
+		int success = (!form->japanese || encoded) &&
+			append_part(out, form, "\"; filename=\"", 13) &&
+			append_parameter(out, form, encoded ? encoded : file);
 
-		if (!append_part(out, form, "\"; filename=\"", 13) ||
-		    !append_parameter(out, form, ce_form_file_name(path)) ||
-		    !append_part(out, form, file_type, sizeof(file_type) - 1))
+		free(encoded);
+		if (!success || !append_part(out, form, file_type, sizeof(file_type) - 1))
 			return 0;
 		if (*path) {
 			int read = ce_browser_upload_read(path, CE_FORM_UPLOAD_LIMIT - out->length,
@@ -340,8 +351,30 @@ static int append_multipart(struct string *out, struct multipart *form,
 	return append_part(out, form, "\r\n", 2);
 }
 
+static int add_field(struct string *out, const char *name, const char *value, const char *path,
+		     enum ce_japanese japanese, struct multipart *multipart)
+{
+	char *japanese_name = NULL, *japanese_value = NULL;
+	int success = 1;
+
+	/* The page was turned into UTF-8 to read it. */
+	if (japanese) {
+		name = japanese_name = ce_japanese_encode(japanese, name);
+		if (value)
+			value = japanese_value = ce_japanese_encode(japanese, value);
+		success = japanese_name && (japanese_value || path);
+	}
+	if (success)
+		success = multipart ? append_multipart(out, multipart, name, value, path) :
+			append_field(out, name, value);
+	free(japanese_value);
+	free(japanese_name);
+	return success;
+}
+
 /* An image button sends where it was clicked. A label has no such place, so it sends 0,0. */
-static int add_image(struct string *out, const char *name, struct multipart *multipart)
+static int add_image(struct string *out, const char *name, enum ce_japanese japanese,
+		     struct multipart *multipart)
 {
 	static const char *const axes[] = { "x", "y" };
 	int axis, success = 1;
@@ -353,8 +386,7 @@ static int add_image(struct string *out, const char *name, struct multipart *mul
 			return 0;
 		success = (!name || !*name || (add_to_string(&field, name) && add_char_to_string(&field, '.'))) &&
 			add_to_string(&field, axes[axis]) &&
-			(multipart ? append_multipart(out, multipart, field.source, "0", NULL) :
-			 append_field(out, field.source, "0"));
+			add_field(out, field.source, "0", NULL, japanese, multipart);
 		done_string(&field);
 	}
 	return success;
@@ -362,7 +394,7 @@ static int add_image(struct string *out, const char *name, struct multipart *mul
 
 static int add_control(struct string *out, const struct ce_form_edit *edits,
 		       const struct el_form_control *item, const struct el_form_control *submit,
-		       struct conv_table *table, struct multipart *multipart)
+		       struct conv_table *table, enum ce_japanese japanese, struct multipart *multipart)
 {
 	const struct ce_form_edit *edit;
 	const char *value = item->default_value ? item->default_value : "";
@@ -373,7 +405,7 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	if (item->mode == FORM_MODE_DISABLED)
 		return 1;
 	if (item->type == FC_IMAGE)
-		return item != submit || add_image(out, item->name, multipart);
+		return item != submit || add_image(out, item->name, japanese, multipart);
 	if (!item->name || !*item->name)
 		return 1;
 	switch (item->type) {
@@ -387,8 +419,8 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	case FC_FILE:
 		edit = find_edit(edits, item);
 		if (multipart)
-			return append_multipart(out, multipart, item->name, NULL,
-						edit && edit->text ? edit->text : "");
+			return add_field(out, item->name, NULL, edit && edit->text ? edit->text : "",
+					 japanese, multipart);
 		value = "";
 		break;
 	case FC_CHECKBOX:
@@ -406,7 +438,9 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	case FC_PASSWORD:
 	case FC_TEXTAREA:
 		edit = find_edit(edits, item);
-		if (edit && edit->text) {
+		if (edit && edit->text && japanese) {
+			value = edit->text;
+		} else if (edit && edit->text) {
 			encoded = convert_string(table, edit->text, strlen(edit->text),
 						 -1, CSM_FORM, NULL, NULL, NULL);
 			if (!encoded)
@@ -417,8 +451,7 @@ static int add_control(struct string *out, const struct ce_form_edit *edits,
 	default:
 		break;
 	}
-	success = multipart ? append_multipart(out, multipart, item->name, value, NULL) :
-		append_field(out, item->name, value);
+	success = add_field(out, item->name, value, NULL, japanese, multipart);
 	free(encoded);
 	return success;
 }
@@ -491,6 +524,7 @@ int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_contro
 	struct conv_table *table;
 	struct multipart multipart;
 	struct multipart *parts = NULL;
+	enum ce_japanese japanese = ce_japanese_charset(codepage);
 	int count, index;
 	int success = 0;
 
@@ -505,6 +539,7 @@ int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_contro
 
 		parts = &multipart;
 		multipart.error = CE_FORM_UPLOAD_OK;
+		multipart.japanese = japanese;
 		snprintf(multipart.boundary, sizeof(multipart.boundary),
 			 "----pElinksFormBoundary%08lx", ++next_boundary);
 	}
@@ -513,7 +548,7 @@ int ce_form_submit(const struct ce_form_edit *edits, const struct el_form_contro
 	if (!controls)
 		goto done;
 	for (index = 0; index < count; ++index) {
-		if (!add_control(&fields, edits, controls[index], submit, table, parts))
+		if (!add_control(&fields, edits, controls[index], submit, table, japanese, parts))
 			break;
 	}
 	free((void *)controls);

@@ -33,7 +33,9 @@ def check_executable(image):
         return "sh3"
     if (machine, version) == (0x1C0, (4, 20)):
         return "mobile"
-    raise ValueError("Expected a Windows CE 2.0 SH-3 or Windows Mobile ARM executable")
+    if (machine, version) == (0x1C0, (2, 11)):
+        return "hpcarm"
+    raise ValueError("Expected a Windows CE 2.0 SH-3, Handheld PC ARM or Windows Mobile ARM executable")
 
 
 def stb_notice():

@@ -26,6 +26,7 @@
 #include "browser_toolbar.h"
 #include "browser_window.h"
 #include "browser_memory.h"
+#include "browser_place.h"
 #include "browser_save.h"
 #include "browser_xbel.h"
 #include "compat/stdlib_extra.h"
@@ -176,6 +177,16 @@ struct browser_tab {
 static struct browser_tab tabs[TAB_LIMIT];
 static int tab_count = 1;
 static int active_tab;
+
+/* Where the page should be, kept until it scrolls so that another layout can go
+ * back to it. The last screen can keep the page above that row. */
+static struct {
+	enum { PLACE_NONE, PLACE_TEXT, PLACE_ROW } kind;
+	struct ce_place text;
+	int row;
+	/* The value of current.top it gave. */
+	int shown;
+} place;
 
 int errline;
 const char *errfile;
@@ -461,6 +472,30 @@ static void sync_page_scroll(HWND window)
 	SetScrollInfo(page_scroll, SB_CTL, &bar, TRUE);
 }
 
+static void keep_place(void)
+{
+	if (!page || (place.kind != PLACE_NONE && current.top == place.shown))
+		return;
+	ce_place_mark(page, current.top, &place.text);
+	place.kind = PLACE_TEXT;
+	place.row = place.shown = current.top;
+}
+
+/* Finds the place in a new layout, before the old page goes. */
+static void move_place(const struct ce_page *next)
+{
+	keep_place();
+	/* The row from the history counts with the stylesheets loaded. */
+	if (place.kind != PLACE_ROW || !stylesheets_changed ||
+	    ce_page_render_width(page) != ce_page_render_width(next)) {
+		if (place.kind == PLACE_ROW)
+			ce_place_mark(page, current.top, &place.text);
+		place.kind = PLACE_TEXT;
+		place.row = ce_place_find(next, &place.text);
+	}
+	current.top = int_max(0, int_min(place.row, ce_page_height(next) - rows));
+}
+
 static void refresh_page(HWND window)
 {
 	RECT rectangle;
@@ -687,12 +722,12 @@ static void display_image(HWND window, const struct ce_inline_image *image,
 {
 	int width = image->columns * cell_width;
 	int height = image->rows * cell_height;
-	unsigned char *grey = ce_image_decode(source, length, width, height);
+	unsigned char *pixels = ce_image_decode(source, length, width, height);
 
-	if (!grey)
+	if (!pixels)
 		return;
-	image_bitmaps[next_image] = ce_image_bitmap(grey, width, height);
-	free(grey);
+	image_bitmaps[next_image] = ce_image_bitmap(pixels, width, height);
+	free(pixels);
 	if (image_bitmaps[next_image])
 		invalidate_cells(window, image->column, image->row, image->columns, image->rows);
 }
@@ -866,6 +901,10 @@ static int display_page(HWND window, const char *url, char *header, char *source
 
 	if (page && navigation != NAV_RELAYOUT)
 		ce_history_update(&history, &current);
+	if (page && navigation == NAV_RELAYOUT)
+		move_place(replacement);
+	else
+		place.kind = PLACE_NONE;
 	if (stylesheets != next_stylesheets)
 		ce_stylesheets_close(stylesheets);
 	stylesheets = next_stylesheets;
@@ -895,8 +934,9 @@ static int display_page(HWND window, const char *url, char *header, char *source
 		if (title)
 			ce_shorten_text(title, current.title, sizeof(current.title), sizeof(current.title));
 		if (previous) {
-			current.top = previous->top;
+			current.top = place.row = previous->top;
 			current.active = previous->active;
+			place.kind = PLACE_ROW;
 		} else if (navigation != NAV_RELAYOUT) {
 			current.top = int_max(0, ce_page_fragment(page));
 			current.active = -1;
@@ -915,6 +955,7 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	show_address(current.url);
 	set_title(window);
 	refresh_page(window);
+	place.shown = current.top;
 	if (images_pending() || styles_pending())
 		start_activity_timer(window);
 	return 1;
@@ -1133,7 +1174,7 @@ static void save_response(HWND window, const struct ce_http_response *response, 
 	begin_page_action(window);
 	if (response->incomplete &&
 	    message_box(window, L"Page may be incomplete. Save it anyway?",
-			MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONEXCLAMATION) != IDOK) {
+			MB_YESNO | MB_DEFBUTTON2 | MB_ICONEXCLAMATION) != IDYES) {
 		end_page_action(window);
 		return;
 	}
@@ -1398,7 +1439,8 @@ static int ask_gemini_trust(HWND window)
 			  L"The certificate for %s port %u has changed before the saved one expired. "
 			  L"Someone may be intercepting the connection. Trust the new certificate?",
 			  host, offer->port);
-	accepted = message_box(window, text, MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONEXCLAMATION) == IDOK;
+	/* With OK and Cancel, CE 2.0 ignores the default button and Enter means OK. */
+	accepted = message_box(window, text, MB_YESNO | MB_DEFBUTTON2 | MB_ICONEXCLAMATION) == IDYES;
 	SetFocus(window);
 	if (!accepted) {
 		ce_pin_decline();
@@ -1767,14 +1809,20 @@ static void raise_window(HWND window)
 	/* The second copy has already brought it to the front. */
 	(void)window;
 #else
-	HWND focus = GetFocus();
+	HWND front = window, next = NULL;
 
-	/* Showing a hidden window brings it to the front. An open dialog has to
-	 * stay where it is, as its owner can't be used without it. */
-	if (!page_modal_depth)
-		ShowWindow(window, SW_HIDE);
-	ShowWindow(window, SW_SHOW);
-	SetFocus(page_modal_depth && focus ? focus : window);
+	/* A window can't be used while it owns an open dialog, so the last one goes in front. */
+	if (page_modal_depth)
+		next = GetWindow(window, GW_HWNDFIRST);
+	while (next) {
+		if (GetWindow(next, GW_OWNER) == front && (GetWindowLong(next, GWL_STYLE) & WS_VISIBLE)) {
+			front = next;
+			next = GetWindow(window, GW_HWNDFIRST);
+		} else {
+			next = GetWindow(next, GW_HWNDNEXT);
+		}
+	}
+	SetForegroundWindow(front);
 #endif
 }
 
@@ -2086,7 +2134,10 @@ static void switch_tab(HWND window, int destination, int closing)
 	finish_address(window);
 	show_address(current.url);
 	set_title(window);
+	place.kind = PLACE_NONE;
+	keep_place();
 	refresh_page(window);
+	place.shown = current.top;
 #ifdef PELINKS_WINDOWS_MOBILE
 	if (page && columns != ce_page_render_width(page))
 		PostMessage(window, MOBILE_REFLOW, 0, 0);
@@ -2613,6 +2664,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		int saved = finish_form_edit(window, 1);
 #endif
 
+		keep_place();
 		layout_header(width, height);
 		page_rectangle(window, &area);
 		MoveWindow(page_scroll, area.right, area.top, width - area.right,
@@ -2626,8 +2678,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			else
 				PostMessage(window, MOBILE_REFLOW, 0, 0);
 		}
+		if (page)
+			current.top = int_max(0, int_min(place.row, scroll_limit()));
 		if (form_entry)
 			position_form_entry(window);
+		/* A bottom toolbar moves with the keyboard, and page text shows in its gaps. */
+		InvalidateRect(window, NULL, FALSE);
 #else
 		new_width = int_max(10, (area.right - area.left) / cell_width);
 		if (new_width != columns) {
@@ -2639,6 +2695,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		}
 #endif
 		refresh_page(window);
+		place.shown = current.top;
 		return 0;
 	}
 #ifdef PELINKS_WINDOWS_MOBILE
@@ -2959,6 +3016,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		}
 		case VK_RETURN:
+#ifdef PELINKS_WINDOWS_MOBILE
+			/* Held since a dialog closed. */
+			if (lparam & KEY_REPEATED)
+				return 0;
+#endif
 			follow_link(window, NULL);
 			return 0;
 		case VK_RIGHT:
@@ -3103,7 +3165,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR arguments, int
 	launch[length] = 0;
 	if (!ce_instance_claim(launch))
 		return 0;
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 	if (!ce_net_startup()) {
 		show_message(NULL, L"Could not start TCP/IP.");
 		return 1;

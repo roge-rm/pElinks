@@ -52,6 +52,7 @@ EXPORTS
     GetTextMetricsW @333 NONAME
     GetTickCount @336 NONAME
     GetUpdateRect @339 NONAME
+    GetWindow @344 NONAME
     GetWindowLongW @346 NONAME
     GetWindowTextW @349 NONAME
     GlobalMemoryStatus @352 NONAME
@@ -87,6 +88,7 @@ EXPORTS
     SetBkColor @665 NONAME
     SetFilePointer @687 NONAME
     SetFocus @689 NONAME
+    SetForegroundWindow @690 NONAME
     SetRect @717 NONAME
     SetScrollInfo @720 NONAME
     SetTextColor @727 NONAME

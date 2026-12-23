@@ -4,7 +4,7 @@
 typedef unsigned long ce_socket;
 #define CE_SOCKET_INVALID ((ce_socket)-1)
 
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 int ce_net_startup(void);
 #endif
 

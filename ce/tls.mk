@@ -1,7 +1,7 @@
 CE_MBEDTLS ?= third_party/mbedtls
 TLS_LIBRARY = $(filter-out debug.c ssl_debug_helpers_generated.c ssl_ticket.c ssl_tls13_server.c,\
 	$(notdir $(wildcard $(CE_MBEDTLS)/library/*.c)))
-ifneq ($(CE_TARGET),mobile)
+ifeq ($(CE_MACHINE),SH3)
 TLS_SH3_OBJECTS = $(OUT)/tls_arith.obj $(OUT)/tls_mla.obj
 endif
 TLS_OBJECTS = $(OUT)/tls/tls.obj $(OUT)/tls_platform.obj $(TLS_SH3_OBJECTS) \
@@ -23,7 +23,7 @@ $(OUT)/tls/mbedtls/%.c: $(CE_MBEDTLS)/library/%.c $(CONVERTER) ce/tls.mk
 $(OUT)/tls/%.obj: $(OUT)/tls/%.c
 	$(CE_COMPILE) /Fo"$(call win,$@)" "$(call win,$<)"
 
-ifneq ($(CE_TARGET),mobile)
+ifeq ($(CE_MACHINE),SH3)
 # SHCL /O2 produces incorrect SHA-384 and SHA-512 digests here.
 $(OUT)/tls/mbedtls/sha512.obj: $(OUT)/tls/mbedtls/sha512.c
 	$(CE_COMPILE) /Od /Fo"$(call win,$@)" "$(call win,$<)"

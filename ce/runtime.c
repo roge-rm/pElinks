@@ -22,7 +22,7 @@
 #include "compat/stdlib_extra.h"
 
 #pragma function(memcpy, strcpy)
-#ifdef PELINKS_WINDOWS_MOBILE
+#ifdef ARM
 #pragma function(memset, memcmp, strlen, strcmp)
 #endif
 

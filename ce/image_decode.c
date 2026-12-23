@@ -27,7 +27,15 @@ asm(".set memset, decode_memset");
 #define IMAGE_BYTE_LIMIT (256U * 1024)
 #define IMAGE_DIMENSION_LIMIT 1024
 #define IMAGE_PIXEL_LIMIT (256U * 1024)
+#ifdef PELINKS_COLOUR_IMAGES
+#define DECODE_ALLOCATION_LIMIT (2560U * 1024)
+#define DECODE_CHANNELS 4
+#define OUTPUT_BYTES 2
+#else
 #define DECODE_ALLOCATION_LIMIT (1536U * 1024)
+#define DECODE_CHANNELS 2
+#define OUTPUT_BYTES 1
+#endif
 #endif
 
 union decode_allocation {
@@ -114,6 +122,13 @@ static int image_size_ok(int width, int height)
 }
 
 #ifndef PALM_IMAGE_DECODE
+#ifdef PELINKS_COLOUR_IMAGES
+static unsigned int over_white(unsigned int value, unsigned int alpha)
+{
+	return (value * alpha + 255 * (255 - alpha) + 127) / 255;
+}
+#endif
+
 static void scale_image(unsigned char *output, int width, int height,
 			const unsigned char *source, int src_width, int src_height)
 {
@@ -130,21 +145,26 @@ static void scale_image(unsigned char *output, int width, int height,
 	if (!scaled_height)
 		scaled_height = 1;
 
-	memset(output, 255, (size_t)width * height);
-	output += (height - scaled_height) / 2 * width + (width - scaled_width) / 2;
+	memset(output, 255, (size_t)width * height * OUTPUT_BYTES);
+	output += ((height - scaled_height) / 2 * width + (width - scaled_width) / 2) * OUTPUT_BYTES;
 	x_step = (src_width << 16) / scaled_width;
 	y_step = (src_height << 16) / scaled_height;
 	source_y = y_step / 2;
 	for (y = 0; y < scaled_height; ++y) {
-		const unsigned char *source_row = source + 2 * (source_y >> 16) * src_width;
-		unsigned char *row = output + (size_t)y * width;
+		const unsigned char *source_row = source + DECODE_CHANNELS * (source_y >> 16) * src_width;
+		unsigned char *row = output + (size_t)y * width * OUTPUT_BYTES;
 		int source_x = x_step / 2;
 
 		for (x = 0; x < scaled_width; ++x) {
-			const unsigned char *pixel = source_row + 2 * (source_x >> 16);
-			unsigned int alpha = pixel[1];
+			const unsigned char *pixel = source_row + DECODE_CHANNELS * (source_x >> 16);
+			unsigned int alpha = pixel[DECODE_CHANNELS - 1];
 
+#ifdef PELINKS_COLOUR_IMAGES
+			((unsigned short *)row)[x] = (unsigned short)(over_white(pixel[0], alpha) >> 3 << 11 |
+				over_white(pixel[1], alpha) >> 2 << 5 | over_white(pixel[2], alpha) >> 3);
+#else
 			row[x] = (unsigned char)((pixel[0] * alpha + 255 * (255 - alpha) + 127) / 255);
+#endif
 			source_x += x_step;
 		}
 		source_y += y_step;
@@ -161,10 +181,10 @@ unsigned char *ce_image_decode(const char *data, unsigned int length, int width,
 	    !stbi_info_from_memory(input, length, &src_width, &src_height, &components) ||
 	    !image_size_ok(src_width, src_height))
 		return NULL;
-	source = stbi_load_from_memory(input, length, &src_width, &src_height, &components, 2);
+	source = stbi_load_from_memory(input, length, &src_width, &src_height, &components, DECODE_CHANNELS);
 	if (!source)
 		return NULL;
-	output = image_size_ok(src_width, src_height) ? malloc((size_t)width * height) : NULL;
+	output = image_size_ok(src_width, src_height) ? malloc((size_t)width * height * OUTPUT_BYTES) : NULL;
 	if (output)
 		scale_image(output, width, height, source, src_width, src_height);
 	stbi_image_free(source);

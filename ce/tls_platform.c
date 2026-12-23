@@ -1,12 +1,12 @@
 #include <windows.h>
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 #include <winioctl.h>
 #endif
 #include <string.h>
 
 #include "tls_platform.h"
 
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 #ifndef IOCTL_HAL_GET_DEVICEID
 #define IOCTL_HAL_GET_DEVICEID 0x01010054UL
 #endif
@@ -100,7 +100,7 @@ void ce_tls_personalise(void *file, unsigned char data[CE_TLS_PERSONAL_SIZE])
 	DWORD device[64];
 	unsigned int index;
 	unsigned int start = sizeof(label) + sizeof(parts);
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 	DWORD returned;
 #endif
 
@@ -117,7 +117,7 @@ void ce_tls_personalise(void *file, unsigned char data[CE_TLS_PERSONAL_SIZE])
 		parts.id[1] = info.nFileIndexLow;
 		parts.created = info.ftCreationTime;
 	}
-#ifdef PELINKS_WINDOWS_MOBILE
+#if _WIN32_WCE >= 211
 	device[0] = sizeof(device);
 	KernelIoControl(IOCTL_HAL_GET_DEVICEID, NULL, 0, device, sizeof(device), &returned);
 #else

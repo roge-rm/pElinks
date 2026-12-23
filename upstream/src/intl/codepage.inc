@@ -4920,6 +4920,10 @@ const char * aliases_shift_jis [] = {
 	"shift_jis",
 	"shift-jis",
 	"sjis",
+	"x-sjis",
+	"windows-31j",
+	"cp932",
+	"ms_kanji",
 	"932",
 	NULL
 };
@@ -4938,6 +4942,7 @@ const char * aliases_euc_cn [] = {
 const char * aliases_euc_jp [] = {
 	"euc-jp",
 	"euc_jp",
+	"x-euc-jp",
 	"51932",
 	NULL
 };

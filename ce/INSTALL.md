@@ -1,4 +1,7 @@
-# pElinks on the HP 360LX
+# pElinks on the HP 360LX and Jornada
+
+These steps are the same on the HP 360LX and the Jornada 720, 728 and 820.
+Use the files made for your device.
 
 ## Run from CompactFlash
 
@@ -11,7 +14,7 @@
 
 2. Copy `pElinks.exe`, `pElinks.ca` and `pElinks.seed` to the same folder
    on a writable CompactFlash card.
-3. Eject the card and insert it into the 360LX. Open `pElinks.exe` in
+3. Eject the card and insert it into the handheld. Open `pElinks.exe` in
    My Handheld PC. Check the date, time and time zone before opening HTTPS.
 
 Generate a separate seed for each device. Keep it private. To update,
