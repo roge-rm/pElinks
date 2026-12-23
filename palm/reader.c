@@ -474,8 +474,9 @@ static int utf8(unsigned long code, char *bytes)
 	return 4;
 }
 
+/* Text of limit bytes or more isn't kept. */
 static unsigned short save_string_full(struct palm_page *page, struct palm_slice value, int trim,
-				       int line_breaks, const char *suffix)
+				       int line_breaks, const char *suffix, unsigned int limit)
 {
 	/* Build the string in the free space, then move it to the end. */
 	char *output = page->text + page->used;
@@ -484,7 +485,7 @@ static unsigned short save_string_full(struct palm_page *page, struct palm_slice
 	const char *start = value.start;
 	const char *end;
 
-	if (!start || value.length >= TARGET_LIMIT)
+	if (!start)
 		return 0;
 	if (trim) {
 		while (value.length && space(*start)) {
@@ -504,7 +505,7 @@ static unsigned short save_string_full(struct palm_page *page, struct palm_slice
 		    code == 127)
 			return 0;
 		count = utf8(code, bytes);
-		if (used + count >= TARGET_LIMIT)
+		if (used + count >= limit)
 			return 0;
 		if (used + count >= room) {
 			page->truncated = 1;
@@ -525,7 +526,7 @@ static unsigned short save_string_full(struct palm_page *page, struct palm_slice
 
 static unsigned short save_string(struct palm_page *page, struct palm_slice value, int trim)
 {
-	return save_string_full(page, value, trim, 0, "");
+	return save_string_full(page, value, trim, 0, "", TARGET_LIMIT);
 }
 
 /* Return the record's number from 1, or 0 when there is no room. */
@@ -861,9 +862,10 @@ static struct form_control *add_control(struct palm_page *page, unsigned int for
 	control += forms->control_count;
 	memset(control, 0, sizeof(*control));
 	if (name.length || *suffix)
-		control->name = save_string_full(page, name.length ? name : literal(""), 0, 0, suffix);
+		control->name = save_string_full(page, name.length ? name : literal(""), 0, 0, suffix,
+						 TARGET_LIMIT);
 	if (value.length)
-		control->value = save_string_full(page, value, 0, 1, "");
+		control->value = save_string_full(page, value, 0, 1, "", PALM_FORM_VALUE_LIMIT + 1);
 	if (((name.length || *suffix) && !control->name) || (value.length && !control->value)) {
 		page->strings_used = used;
 		forms->forms[form - 1].unsupported = 1;
@@ -1127,8 +1129,9 @@ static void select_control(struct flow *flow, const char *attrs, const char *end
 		}
 		value = attribute(pos, stop, "value");
 		choice = &page->forms->choices[page->forms->choice_count];
-		choice->name = save_string(page, label, 1);
-		choice->value = value.start ? save_string(page, value, 0) : choice->name;
+		choice->name = save_string_full(page, label, 1, 0, "", PALM_FORM_VALUE_LIMIT + 1);
+		choice->value = value.start ? save_string_full(page, value, 0, 0, "", PALM_FORM_VALUE_LIMIT + 1) :
+				choice->name;
 		if (!choice->name || !choice->value) {
 			page->strings_used = used;
 			page->forms->forms[number - 1].unsupported = 1;
@@ -2212,42 +2215,51 @@ const char *palm_page_form_action(const struct palm_page *page, int control,
 	       string(page, form->action);
 }
 
-static int form_byte(char **out, const char *end, char value)
+/* The body is only measured when out is NULL. */
+struct form_body {
+	char *out;
+	unsigned long length;
+	unsigned long capacity;
+};
+
+static int form_byte(struct form_body *body, char value)
 {
-	if (*out >= end)
-		return 0;
-	*(*out)++ = value;
+	if (body->out) {
+		if (body->length >= body->capacity)
+			return 0;
+		body->out[body->length] = value;
+	}
+	++body->length;
 	return 1;
 }
 
-static int form_escape(char **out, const char *end, const char *value)
+static int form_percent(struct form_body *body, unsigned char value)
 {
 	static const char hex[] = "0123456789ABCDEF";
 
+	return form_byte(body, '%') && form_byte(body, hex[value >> 4]) && form_byte(body, hex[value & 15]);
+}
+
+static int form_escape(struct form_body *body, const char *value)
+{
 	while (*value) {
 		unsigned char c = *value++;
+		int kept;
 
 		if (c == ' ') {
-			if (!form_byte(out, end, '+'))
-				return 0;
+			kept = form_byte(body, '+');
 		} else if (c == '\r' || c == '\n') {
 			if (c == '\r' && *value == '\n')
 				++value;
-			if (end - *out < 6)
-				return 0;
-			memcpy(*out, "%0D%0A", 6);
-			*out += 6;
+			kept = form_percent(body, '\r') && form_percent(body, '\n');
 		} else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || digit(c, 10) >= 0 ||
 			   c == '*' || c == '-' || c == '.' || c == '_') {
-			if (!form_byte(out, end, c))
-				return 0;
+			kept = form_byte(body, c);
 		} else {
-			if (end - *out < 3)
-				return 0;
-			*(*out)++ = '%';
-			*(*out)++ = hex[c >> 4];
-			*(*out)++ = hex[c & 15];
+			kept = form_percent(body, c);
 		}
+		if (!kept)
+			return 0;
 	}
 	return 1;
 }
@@ -2325,25 +2337,31 @@ int palm_page_form_field(const struct palm_page *page, int control, unsigned int
 	return 0;
 }
 
-int palm_page_form_encode(const struct palm_page *page, int control, char *out, unsigned int capacity)
+int palm_page_form_encode(const struct palm_page *page, int control, char *out, unsigned long capacity,
+			  unsigned long *length)
 {
-	const char *end, *name, *value;
-	char *write = out;
+	struct form_body body;
+	const char *name, *value;
 	unsigned int cursor = 0;
 	int file;
 
-	if (!capacity)
+	*length = 0;
+	if (out && !capacity)
 		return 0;
 	if (!palm_page_form_valid(page, control))
 		return -1;
-	end = out + capacity - 1;
+	body.out = out;
+	body.length = 0;
+	body.capacity = capacity - 1;
 	while (palm_page_form_field(page, control, &cursor, &name, &value, &file)) {
-		if (file || (write != out && !form_byte(&write, end, '&')) ||
-		    !form_escape(&write, end, name) || !form_byte(&write, end, '=') ||
-		    !form_escape(&write, end, value))
+		if (file || (body.length && !form_byte(&body, '&')) ||
+		    !form_escape(&body, name) || !form_byte(&body, '=') ||
+		    !form_escape(&body, value))
 			return 0;
 	}
-	*write = 0;
+	if (out)
+		out[body.length] = 0;
+	*length = body.length;
 	return 1;
 }
 

@@ -17,9 +17,10 @@ enum stub_end { END_CLEAN, END_CUT, END_WAIT };
 void stub_reply(const Char *data, long length, enum stub_end end);
 void stub_reset(void);
 extern UInt16 stub_pollen_port;
-extern Char stub_sent[8][8192];
+extern Char stub_sent[8][70000];
 extern Char stub_hosts[8][256];
 extern int stub_connections;
+extern int stub_aborts;
 /* The free memory a secure connection needs. */
 extern UInt32 stub_secure_size;
 

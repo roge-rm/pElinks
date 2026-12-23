@@ -322,8 +322,11 @@ static void strict_redirects(void)
 static struct palm_http *post(const Char *url)
 {
 	const Char *error;
-	struct palm_http *request = palm_http_start_post(url, "a=1", &error);
+	Char *body = MemPtrNew(4);
+	struct palm_http *request;
 
+	strcpy(body, "a=1");
+	request = palm_http_start_post(url, body, 3, &error);
 	CHECK(request);
 	palm_http_set_origin(request, url);
 	return request;
@@ -406,6 +409,46 @@ static void retries(void)
 	palm_http_close(request);
 }
 
+/* A long form goes out whole and once, with its length. */
+static void long_posts(void)
+{
+	static const UInt32 sizes[] = { 0, 511, 512, 4096, 4097, 24000, PALM_POST_LIMIT };
+	const Char *error, *sent;
+	struct palm_http *request;
+	UInt32 heap = stub_heap, i, j;
+	Char header[40], *body;
+
+	for (i = 0; i < 2 * sizeof(sizes) / sizeof(sizes[0]); ++i) {
+		UInt32 size = sizes[i / 2];
+
+		body = MemPtrNew(size + 1);
+		for (j = 0; j < size; ++j)
+			body[j] = 'a' + j % 23;
+		body[size] = 0;
+		request = palm_http_start_post(i % 2 ? "https://a.com/f" : "http://a.com/f", body, size, &error);
+		CHECK(request);
+		stub_reset();
+		stub_reply(OK "\r\nx", -1, END_CLEAN);
+		CHECK(finish(request) == PALM_HTTP_DONE && stub_connections == 1);
+		sprintf(header, "\r\nContent-Length: %u\r\n", (unsigned int)size);
+		CHECK(!strncmp(stub_sent[0], "POST /f ", 8) && strstr(stub_sent[0], header));
+		sent = strstr(stub_sent[0], "\r\n\r\n") + 4;
+		CHECK(strlen(sent) == size);
+		for (j = 0; j < size; ++j)
+			CHECK(sent[j] == 'a' + (int)(j % 23));
+		palm_http_close(request);
+		CHECK(!stub_used);
+	}
+	/* The body stays with the caller when the request can't start. */
+	body = MemPtrNew(9000);
+	stub_heap = stub_used + 100;
+	CHECK(!palm_http_start_post("http://a.com/", body, 8999, &error) && *error);
+	stub_heap = heap;
+	CHECK(!palm_http_start_post("http://a.com/", body, PALM_POST_LIMIT + 1, &error) && *error);
+	MemPtrFree(body);
+	CHECK(!stub_used);
+}
+
 static const Char packed[] = "\x1f\x8b\x08\0\0\0\0\0\0\3\xcb\x48\xcd\xc9\xc9\x07\0\x86\xa6\x10\x36\5\0\0\0";
 static const Char packed_empty[] = "\x1f\x8b\x08\0\0\0\0\0\0\3\3\0\0\0\0\0\0\0\0\0";
 
@@ -452,6 +495,9 @@ static void closes(void)
 	const Char *error;
 
 	shows("https://t.com/", OK "\r\nwhole", -1, END_CLEAN, "whole", false);
+	CHECK(stub_aborts == 1);
+	fails("http://t.com/", OK "Content-Length: 6\r\n\r\nshort", END_CLEAN, "The response ended early.");
+	CHECK(stub_aborts == 1);
 	shows("https://t.com/", OK "\r\nmaybe", -1, END_CUT, "maybe", true);
 	shows("gemini://t.com/", "20 text/plain\r\nmaybe", -1, END_CUT, "maybe", true);
 	shows("https://t.com/", OK "Content-Length: 5\r\n\r\nwhole", -1, END_CUT, "whole", false);
@@ -604,6 +650,7 @@ int main(void)
 	cookies();
 	strict_redirects();
 	retries();
+	long_posts();
 	compression();
 	closes();
 	private_input();

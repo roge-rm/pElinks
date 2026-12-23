@@ -20,7 +20,6 @@
 #define HTTP_TIMEOUT_SECONDS 30
 #define HTTP_TOTAL_SECONDS 1800UL
 #define DOWNLOAD_LIMIT (16UL * 1024 * 1024)
-#define POST_LIMIT 4096
 #define MULTIPART_LIMIT (128UL * 1024)
 #define MULTIPART_TYPE_LIMIT 102
 #define BASIC_LIMIT 176
@@ -383,6 +382,13 @@ static void close_socket(struct palm_http *request)
 		request->secure = NULL;
 	}
 	if (request->socket >= 0) {
+		NetSocketLingerType linger;
+
+		/* Palm OS 5 has 16 TCP connections, and a normal close keeps one for over a minute. */
+		linger.onOff = 1;
+		linger.time = 0;
+		NetLibSocketOptionSet(request->ref, request->socket, netSocketOptLevelSocket,
+				      netSocketOptSockLinger, &linger, sizeof(linger), 1, &error);
 		NetLibSocketClose(request->ref, request->socket, 1, &error);
 		request->socket = -1;
 	}
@@ -541,26 +547,19 @@ struct palm_http *palm_http_start(const Char *url, const Char **error, Boolean *
 	return start_request(url, PALM_HTTP_PAGE, error, low_memory);
 }
 
-struct palm_http *palm_http_start_post(const Char *url, const Char *body, const Char **error)
+struct palm_http *palm_http_start_post(const Char *url, Char *body, UInt32 length, const Char **error)
 {
 	struct palm_http *request;
 	struct parsed_url parsed;
-	UInt16 length = StrLen(body);
 
-	if (!parse_url(url, &parsed) || parsed.gemini || parsed.gopher || length > POST_LIMIT) {
+	if (!parse_url(url, &parsed) || parsed.gemini || parsed.gopher || length > PALM_POST_LIMIT) {
 		*error = "Unsupported form submission.";
 		return NULL;
 	}
 	request = palm_http_start_asset(url, PALM_HTTP_PAGE, error);
 	if (!request)
 		return NULL;
-	request->post = MemPtrNew(length + 1);
-	if (!request->post) {
-		palm_http_close(request);
-		*error = "Not enough memory.";
-		return NULL;
-	}
-	MemMove(request->post, body, length + 1);
+	request->post = body;
 	request->post_length = length;
 	request->form_post = true;
 	StrCopy(request->content_type, "application/x-www-form-urlencoded");

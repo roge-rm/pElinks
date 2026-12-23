@@ -1214,6 +1214,7 @@ static void choose_form_option(int control)
 	restore_main_form();
 }
 
+/* Takes ownership of the body. */
 static void navigate_form_post(const Char *url, Char *body, UInt32 length, const Char *content_type)
 {
 	const Char *error;
@@ -1222,7 +1223,7 @@ static void navigate_form_post(const Char *url, Char *body, UInt32 length, const
 	if (content_type)
 		request = palm_http_start_multipart(url, body, length, content_type, &error);
 	else
-		request = palm_http_start_post(url, body, &error);
+		request = palm_http_start_post(url, body, length, &error);
 	request_asset = PALM_HTTP_PAGE;
 	pending_navigation = NAV_OPEN;
 	load_options = palm_reader_options;
@@ -1230,7 +1231,7 @@ static void navigate_form_post(const Char *url, Char *body, UInt32 length, const
 	if (request) {
 		palm_http_set_origin(request, current.url);
 		status = "Submitting...";
-	} else if (content_type) {
+	} else {
 		MemSet(body, length, 0);
 		MemPtrFree(body);
 	}
@@ -1261,7 +1262,7 @@ static void submit_form(int control)
 	Char *fields;
 	const Char *action;
 	int post, password, multipart, result;
-	UInt16 capacity;
+	unsigned long length;
 	Boolean secure, web, gopher;
 
 	action = palm_page_form_action(page, control, &post, &password, &multipart);
@@ -1285,34 +1286,44 @@ static void submit_form(int control)
 		return;
 	}
 	if (multipart) {
-		UInt32 length;
+		UInt32 size;
 		Char content_type[PALM_MULTIPART_TYPE_SIZE];
 		const Char *error;
 
-		if (palm_form_multipart(page, control, &fields, &length, content_type, &error))
-			navigate_form_post(url, fields, length, content_type);
+		if (palm_form_multipart(page, control, &fields, &size, content_type, &error))
+			navigate_form_post(url, fields, size, content_type);
 		else
 			status = error;
 		return;
 	}
-	capacity = post ? 4097 : PALM_URL_CAPACITY;
-	fields = MemPtrNew(capacity);
-	if (!fields) {
-		status = "Not enough memory for this form.";
+	result = palm_page_form_encode(page, control, NULL, 0, &length);
+	if (result < 0) {
+		status = "Fill in the required fields.";
 		return;
 	}
-	result = palm_page_form_encode(page, control, fields, capacity);
-	if (result < 0)
-		status = "Fill in the required fields.";
-	else if (!result)
+	if (!result || (post && length > PALM_POST_LIMIT)) {
 		status = "This form is too large.";
-	else if (post)
-		navigate_form_post(url, fields, StrLen(fields), NULL);
-	else if (form_get_address(url, fields, address))
+		return;
+	}
+	if (!post && length >= PALM_URL_CAPACITY) {
+		status = "This form address is too long.";
+		return;
+	}
+	fields = MemPtrNew(length + 1);
+	if (!fields) {
+		status = "Not enough memory to send this form.";
+		return;
+	}
+	palm_page_form_encode(page, control, fields, length + 1, &length);
+	if (post) {
+		navigate_form_post(url, fields, length, NULL);
+		return;
+	}
+	if (form_get_address(url, fields, address))
 		navigate(address, NAV_OPEN, current.url);
 	else
 		status = "This form address is too long.";
-	MemSet(fields, capacity, 0);
+	MemSet(fields, length, 0);
 	MemPtrFree(fields);
 }
 
@@ -1868,6 +1879,41 @@ static Boolean tap_page(Coord x, Coord y)
 	return false;
 }
 
+/*
+ * The scroll bar ignores a tap that ended before it started to follow the pen, which happens
+ * while a page or image loads. Scroll once for a tap at this height.
+ */
+static void quick_scroll(Coord y)
+{
+	RectangleType bar;
+	Coord trough, thumb, top;
+	Int16 maximum = last_row(), rows;
+
+	FrmGetObjectBounds(main_form, FrmGetObjectIndex(main_form, MainScrollBar), &bar);
+	y -= bar.topLeft.y;
+	if (!maximum || y < 0 || y >= bar.extent.y)
+		return;
+	/* The size and place of the thumb, as Palm OS draws it. */
+	trough = bar.extent.y - 2 * ScrollArrow;
+	thumb = (Int32)trough * visible_rows / (maximum + visible_rows);
+	if (thumb < ScrollThumb)
+		thumb = ScrollThumb;
+	top = ScrollArrow + (Int32)(trough - thumb) * current.row / maximum;
+	if (y < ScrollArrow)
+		rows = -1;
+	else if (y >= bar.extent.y - ScrollArrow)
+		rows = 1;
+	else if (y < top)
+		rows = -visible_rows;
+	else if (y >= top + thumb)
+		rows = visible_rows;
+	else
+		return;
+	current.row += rows;
+	opened.shown = -1;
+	draw_page();
+}
+
 static WChar navigation_key(EventPtr event)
 {
 	WChar key = event->data.keyDown.chr;
@@ -1892,6 +1938,9 @@ static WChar navigation_key(EventPtr event)
 
 static Boolean handle_form(EventPtr event)
 {
+	static Coord pen_y;
+	static Boolean scrolled;
+
 	switch ((UInt16)event->eType) {
 	case frmOpenEvent:
 		setup_input_area(main_form);
@@ -1907,12 +1956,21 @@ static Boolean handle_form(EventPtr event)
 		return handle_action(event->data.ctlSelect.controlID);
 	case menuEvent:
 		return handle_action(event->data.menu.itemID);
+	case sclEnterEvent:
+		scrolled = false;
+		return false;
+	case sclExitEvent:
+		if (!scrolled)
+			quick_scroll(pen_y);
+		return false;
 	case sclRepeatEvent:
+		scrolled = true;
 		current.row = event->data.sclRepeat.newValue;
 		opened.shown = -1;
 		draw_page();
 		return false;
 	case penDownEvent:
+		pen_y = event->screenY;
 		return tap_page(event->screenX, event->screenY);
 	case keyDownEvent: {
 		WChar key = navigation_key(event);
@@ -1925,10 +1983,12 @@ static Boolean handle_form(EventPtr event)
 			opened.shown = -1;
 			draw_page();
 			return true;
+		case chrUpArrow:
+		case chrDownArrow:
 		case vchrRockerUp:
 		case vchrRockerDown:
 			if (page)
-				current.row += key == vchrRockerUp ? -1 : 1;
+				current.row += key == chrUpArrow || key == vchrRockerUp ? -1 : 1;
 			opened.shown = -1;
 			draw_page();
 			return true;

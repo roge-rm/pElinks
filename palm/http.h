@@ -4,6 +4,8 @@
 #include <PalmOS.h>
 
 #define PALM_URL_CAPACITY 512
+/* A longer urlencoded form doesn't fit in one MemPtrNew block with its NUL. */
+#define PALM_POST_LIMIT 65000UL
 
 struct palm_http;
 
@@ -31,8 +33,8 @@ Boolean palm_url_resolve(const Char *base, const Char *reference,
 
 /* Low_memory tells whether more free memory could let it start. */
 struct palm_http *palm_http_start(const Char *url, const Char **error, Boolean *low_memory);
-struct palm_http *palm_http_start_post(const Char *url, const Char *body, const Char **error);
-/* On success the request takes ownership of the MemPtrNew buffer. */
+/* On success the request takes ownership of the MemPtrNew buffer, here and for multipart. */
+struct palm_http *palm_http_start_post(const Char *url, Char *body, UInt32 length, const Char **error);
 struct palm_http *palm_http_start_multipart(const Char *url, Char *body, UInt32 length,
 					  const Char *content_type, const Char **error);
 struct palm_http *palm_http_start_asset(const Char *url, enum palm_http_asset asset,

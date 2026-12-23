@@ -50,6 +50,8 @@ enum palm_form_kind {
 
 #define PALM_FORM_EDIT_LIMIT 128
 #define PALM_FORM_CHOICE_LIMIT 8
+/* The longest value in UTF-8. A form with a longer one can't be sent. */
+#define PALM_FORM_VALUE_LIMIT 32768U
 
 int palm_page_control(const struct palm_page *page, int row, int column);
 enum palm_form_kind palm_page_control_kind(const struct palm_page *page, int control);
@@ -74,7 +76,12 @@ const char *palm_page_form_action(const struct palm_page *page, int control,
 int palm_page_form_valid(const struct palm_page *page, int control);
 int palm_page_form_field(const struct palm_page *page, int control, unsigned int *cursor,
 			 const char **name, const char **value, int *file);
-int palm_page_form_encode(const struct palm_page *page, int control, char *out, unsigned int capacity);
+/*
+ * Return 1 with the length, 0 when the form doesn't fit or -1 when a required field is empty.
+ * A NULL output only measures. The capacity includes the NUL and the length doesn't.
+ */
+int palm_page_form_encode(const struct palm_page *page, int control, char *out, unsigned long capacity,
+			  unsigned long *length);
 
 /* A non-NULL field names the text input at this position. */
 const char *palm_page_link(const struct palm_page *page, int row, int column,

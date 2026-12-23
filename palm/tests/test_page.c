@@ -10,7 +10,7 @@ size_t __sanitizer_get_current_allocated_bytes(void);
 
 static unsigned char widths[256];
 static Char source[PALM_PAGE_SOURCE_LIMIT + 1];
-static Char output[4096];
+static Char output[100000];
 
 static struct palm_page *render(const Char *html, unsigned int options)
 {
@@ -66,7 +66,11 @@ static int bold(const struct palm_page *page, const Char *text)
 
 static const Char *sends(const struct palm_page *page, int submit)
 {
-	CHECK(palm_page_form_encode(page, submit, output, sizeof(output)) == 1);
+	unsigned long length, measured;
+
+	CHECK(palm_page_form_encode(page, submit, output, sizeof(output), &length) == 1);
+	CHECK(length == strlen(output));
+	CHECK(palm_page_form_encode(page, submit, NULL, 0, &measured) == 1 && measured == length);
 	return output;
 }
 
@@ -289,6 +293,87 @@ static void field_values(void)
 	palm_page_free(page);
 }
 
+static struct palm_page *long_page(const Char *before, unsigned int count, const Char *unit, const Char *after)
+{
+	Char *write = source + sprintf(source, "<form action=/f method=post>%s", before);
+
+	while (count--)
+		write += sprintf(write, "%s", unit);
+	sprintf(write, "%s<input type=submit name=go value=Send></form>", after);
+	CHECK(strlen(source) <= PALM_PAGE_SOURCE_LIMIT);
+	return render(source, STYLES);
+}
+
+/* A NULL action means the form can't be sent. */
+static const Char *action(const struct palm_page *page)
+{
+	int post, password, multipart;
+
+	return palm_page_form_action(page, control(page, "[Send]"), &post, &password, &multipart);
+}
+
+static void long_values(void)
+{
+	static const unsigned int counts[] = { 511, 512, 2000, 8000, PALM_FORM_VALUE_LIMIT };
+	struct palm_page *page;
+	Char text[PALM_FORM_EDIT_LIMIT + 1];
+	unsigned long length, size;
+	unsigned int i, j;
+
+	for (i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
+		page = long_page("<input type=hidden name=h value='", counts[i], "k", "'>");
+		CHECK(action(page) && !palm_page_truncated(page));
+		sends(page, 1);
+		CHECK(!strncmp(output, "h=", 2) && !strcmp(output + 2 + counts[i], "&go=Send"));
+		for (j = 0; j < counts[i]; ++j)
+			CHECK(output[2 + j] == 'k');
+		/* One byte too few never gives a cut form. */
+		length = strlen(output);
+		CHECK(!palm_page_form_encode(page, 1, output, length, &size) && !size);
+		CHECK(palm_page_form_encode(page, 1, output, length + 1, &size) == 1 && size == length);
+		palm_page_free(page);
+	}
+	page = long_page("<input type=hidden name=h value='", PALM_FORM_VALUE_LIMIT + 1, "k", "'>");
+	CHECK(!action(page) && control(page, "[Send]") == 0);
+	palm_page_free(page);
+
+	/* The page ends where a value doesn't fit in its memory, and the form can't be sent. */
+	page = long_page("<input type=submit value=First><input type=hidden name=h value='", 8000, "\xe9", "'>");
+	CHECK(palm_page_truncated(page));
+	{
+		int post, password, multipart;
+
+		CHECK(!palm_page_form_action(page, control(page, "[First]"), &post, &password, &multipart));
+	}
+	palm_page_free(page);
+
+	/* 2,000 of each: 8,000 bytes of entities, and 3 bytes for each character. */
+	page = long_page("<input type=hidden name=h value='", 2000, "&lt;+&#x65e5;", "'>");
+	sends(page, 1);
+	CHECK(strlen(output) == 2 + 2000 * 15 + 8 && !strncmp(output, "h=%3C%2B%E6%97%A5%3C", 20));
+	CHECK(!strcmp(output + strlen(output) - 17, "%E6%97%A5&go=Send"));
+	palm_page_free(page);
+
+	/* Only the decoded length counts. */
+	page = long_page("<input type=hidden name=h value='", 5000, "&#x0061;", "'>");
+	CHECK(action(page) && strlen(sends(page, 1)) == 2 + 5000 + 8);
+	palm_page_free(page);
+
+	page = long_page("<select name=s><option value=1>One<option selected value='", 3000, "v", "'>Two</select>");
+	sends(page, 1);
+	CHECK(action(page) && strlen(output) == 3010 && !strncmp(output, "s=vvv", 5));
+	palm_page_free(page);
+
+	page = long_page("<textarea name=t>", 1000, "a\n", "</textarea>");
+	CHECK(action(page) && strlen(sends(page, 1)) == 7010);
+	CHECK(!palm_page_control_text(page, 0, text, sizeof(text)) && palm_page_control_edit(page, 0, text));
+	CHECK(!palm_page_edited(page) && strlen(sends(page, 1)) == 7010);
+	CHECK(palm_page_control_edit(page, 0, "new") && !strcmp(sends(page, 1), "t=new&go=Send"));
+	palm_page_form_reset(page, 1);
+	CHECK(strlen(sends(page, 1)) == 7010);
+	palm_page_free(page);
+}
+
 static void form_attribute(void)
 {
 	struct palm_page *page = render(
@@ -360,6 +445,7 @@ static void explore(struct palm_page *page)
 	Char text[PALM_FORM_EDIT_LIMIT + 1];
 	const Char *field, *link, *name, *value;
 	unsigned int cursor;
+	unsigned long size;
 	int row, column, length, item, first, post, password, multipart, file, i;
 
 	for (i = 0; palm_page_image_url(page, i); ++i)
@@ -398,7 +484,7 @@ static void explore(struct palm_page *page)
 				break;
 			case PALM_FORM_SUBMIT:
 				palm_page_form_action(page, item, &post, &password, &multipart);
-				palm_page_form_encode(page, item, output, number(sizeof(output)));
+				palm_page_form_encode(page, item, output, number(4096), &size);
 				for (cursor = 0; palm_page_form_field(page, item, &cursor, &name, &value, &file); )
 					CHECK(*name);
 				break;
@@ -476,6 +562,7 @@ int main(void)
 	hidden_elements();
 	broken_tags();
 	field_values();
+	long_values();
 	form_attribute();
 	image_submits();
 	image_rows();

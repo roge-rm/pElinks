@@ -19,6 +19,9 @@
 #define PageHeight 131
 #define ScrollLeft 152
 #define ScrollWidth 7
+/* Heights of an arrow and of the smallest thumb in the Palm OS scroll bar. */
+#define ScrollArrow 6
+#define ScrollThumb 10
 #define StatusTop 149
 
 #define MenuOpenAddress 1100

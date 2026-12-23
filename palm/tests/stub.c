@@ -246,7 +246,7 @@ static int reply_count;
 static long position;
 static Char looked_up[256];
 
-Char stub_sent[8][8192];
+Char stub_sent[8][70000];
 Char stub_hosts[8][256];
 int stub_connections;
 
@@ -257,10 +257,28 @@ void stub_reply(const Char *data, long length, enum stub_end end)
 	replies[reply_count++].end = end;
 }
 
+static Boolean abortive;
+int stub_aborts;
+
 void stub_reset(void)
 {
-	reply_count = stub_connections = 0;
+	reply_count = stub_connections = stub_aborts = 0;
 	memset(stub_sent, 0, sizeof(stub_sent));
+}
+
+/* Counts closes that let Palm OS free the connection at once. */
+void stub_option(int option, const void *value)
+{
+	const NetSocketLingerType *linger = value;
+
+	if (option == netSocketOptSockLinger)
+		abortive = linger->onOff && !linger->time;
+}
+
+void stub_close(void)
+{
+	stub_aborts += abortive;
+	abortive = false;
 }
 
 NetIPAddr NetLibAddrAToIN(UInt16 ref, const Char *name)
@@ -286,6 +304,7 @@ Int16 NetLibSend(UInt16 ref, NetSocketRef socket, const void *data, UInt16 size,
 {
 	(void)ref, (void)socket, (void)flags, (void)to, (void)to_size, (void)timeout;
 	*error = errNone;
+	CHECK(strlen(stub_sent[stub_connections - 1]) + size < sizeof(stub_sent[0]));
 	strncat(stub_sent[stub_connections - 1], data, size);
 	return size;
 }

@@ -114,10 +114,41 @@ static void upload(void)
 	palm_page_free(page);
 }
 
+/* A long hidden value is in the body whole, or the form isn't sent. */
+static void long_value(void)
+{
+	static Char source[10000];
+	Char *write = source + sprintf(source, "<form action=/up method=post enctype=multipart/form-data>"
+				       "<input type=hidden name=h value=\"");
+	const Char *value = write, *error;
+	unsigned char widths[256];
+	Char type[PALM_MULTIPART_TYPE_SIZE], *body;
+	struct palm_page *page;
+	UInt32 length, heap = stub_heap;
+	int i;
+
+	for (i = 0; i < 8000; ++i)
+		*write++ = 'a' + i % 23;
+	strcpy(write, "\"></form>");
+	memset(widths, 5, sizeof(widths));
+	page = palm_page_render(source, strlen(source), widths, NULL, 160, 1, 0, NULL);
+	CHECK(palm_form_multipart(page, 1, &body, &length, type, &error));
+	body[length - 1] = 0;
+	CHECK(strstr(body, "name=\"h\"\r\n\r\n") && !strncmp(strstr(body, "\r\n\r\n") + 4, value, 8000));
+	CHECK(!strncmp(strstr(body, "\r\n\r\n") + 8004, "\r\n--pElinks", 11));
+	MemPtrFree(body);
+	stub_heap = 8000;
+	CHECK(!palm_form_multipart(page, 1, &body, &length, type, &error) && !body && !stub_used);
+	CHECK(!strcmp(error, "Not enough memory to send this form."));
+	stub_heap = heap;
+	palm_page_free(page);
+}
+
 int main(void)
 {
 	import();
 	upload();
+	long_value();
 	puts("local: ok");
 	return 0;
 }
