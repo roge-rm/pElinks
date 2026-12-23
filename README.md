@@ -16,11 +16,11 @@ A small browser for Palm OS, Windows CE and Windows Mobile. Read web pages, foll
 
 | Platform | Download | Protocols | Tested in Frond |
 | --- | --- | --- | --- |
-| Palm OS 3.5 or newer with 68k support | 68k PRC | HTTP, Gopher, HTTPS through Pollen | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
-| Palm OS 5 or newer on ARM | ARM PRC | HTTP, Gopher, HTTPS, Gemini | Palm TX |
-| Windows CE 2.0 on SH-3 | Windows CE ZIP | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
-| Windows CE 2.11 and 3.0 on StrongARM Handheld PCs, including Handheld PC 2000 | Handheld PC ARM ZIP | HTTP, HTTPS, Gopher, Gemini | HP Jornada 720 and 820 |
-| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | Windows Mobile ZIP | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE, Windows Mobile 5 and Windows Mobile 6.5 Professional |
+| Palm OS 3.5 or newer with 68k support | `palm-68k.prc` | HTTP, Gopher, HTTPS through Pollen | Palm IIIxe, m125, TX, AlphaSmart Dana, Sony CLIÉ SL10 and TG50 |
+| Palm OS 5 or newer on ARM | `palm-arm.prc` | HTTP, Gopher, HTTPS, Gemini | Palm TX |
+| Windows CE 2.0 on SH-3 | `hpc-sh3.zip` | HTTP, HTTPS, Gopher, Gemini | HP 360LX |
+| Windows CE 2.11 and 3.0 on StrongARM Handheld PCs, including Handheld PC 2000 | `hpc-arm.zip` | HTTP, HTTPS, Gopher, Gemini | HP Jornada 720 and 820 |
+| Windows Mobile 2003 through 6.5 on ARM touchscreen devices | `winmobile-arm.zip` | HTTP, HTTPS, Gopher, Gemini | Pocket PC 2003 SE, Windows Mobile 5 and Windows Mobile 6.5 Professional |
 
 The devices in the table were tested in [Frond](https://github.com/roge-rm/frond). Physical devices were not tested for this release. The Jornada 728 uses the same download as the 720. On Windows Mobile:
 

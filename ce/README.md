@@ -114,7 +114,7 @@ Build the portable ZIP with `ce/package.py`, then run CabWiz through Wine
 to make the release ZIP.
 
 ```sh
-python3 ce/cab.py build --include-portable build/ce/pElinks-portable.zip build/ce/pElinks-360LX.zip
+python3 ce/cab.py build --include-portable build/ce/pElinks-portable.zip build/ce/pElinks-hpc-sh3.zip
 ```
 
 Pass `--wine-prefix` and `--cabwiz` if your SDK is in a different folder.
@@ -186,7 +186,7 @@ portable files.
 
 ```sh
 python3 ce/cab.py build --include-portable --wine-prefix "$CE_PREFIX" \
-    build/mobile/pElinks-portable.zip build/mobile/pElinks-Windows-Mobile.zip
+    build/mobile/pElinks-portable.zip build/mobile/pElinks-winmobile-arm.zip
 ```
 
 Follow the [CAB instructions](CAB-INSTALL.md) to install the app or the
