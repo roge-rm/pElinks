@@ -99,7 +99,7 @@ int edit_text_field(HWND window, const struct el_form_control *control, const PO
 	if (!pointer) {
 		int old_top = current.top;
 
-		current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - rows));
+		current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - clear_rows()));
 		scroll_page(window, old_top);
 	}
 	page_rectangle(window, &area);
@@ -299,7 +299,7 @@ void position_form_entry(HWND window)
 
 	if (!ce_page_link_bounds(page, form_entry_link, &bounds))
 		return;
-	current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - rows));
+	current.top = int_min(bounds.y, int_max(current.top, bounds.y + bounds.height - clear_rows()));
 	current.top = int_max(0, int_min(current.top, scroll_limit()));
 	page_rectangle(window, &area);
 	left = int_max(area.left, int_min(area.right - cell_width, bounds.x * cell_width));

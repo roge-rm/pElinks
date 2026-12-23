@@ -18,6 +18,8 @@ int ce_browser_choose(HWND owner, HINSTANCE instance, const WCHAR *title,
 #define KEY_REPEATED 0x40000000
 
 void ce_mobile_work_area(RECT *area, int reserve_sip_button);
+/* How much of the bottom of this screen area is behind the keyboard button. */
+int ce_mobile_covered_height(const RECT *page);
 void ce_mobile_keyboard(int show);
 void ce_mobile_fit_dialog(HWND dialog, int width, int height);
 #endif

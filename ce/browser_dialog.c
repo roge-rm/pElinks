@@ -14,6 +14,25 @@
 #define REMOVE_BUTTON 101
 
 #ifdef PELINKS_WINDOWS_MOBILE
+/* The keyboard button, if it is in the lower half of the area. */
+static int sip_button_over(const RECT *area, RECT *bounds)
+{
+	HWND button = FindWindow(L"MS_SIPBUTTON", NULL);
+
+	return button && GetWindowRect(button, bounds) &&
+		bounds->top > area->top + (area->bottom - area->top) / 2 &&
+		bounds->bottom > bounds->top && bounds->left < area->right && bounds->right > area->left;
+}
+
+/* A button hidden behind a dialog counts, so the page doesn't move when one opens. */
+int ce_mobile_covered_height(const RECT *page)
+{
+	RECT bounds;
+
+	return sip_button_over(page, &bounds) && bounds.top < page->bottom ?
+		page->bottom - bounds.top : 0;
+}
+
 void ce_mobile_work_area(RECT *area, int reserve_sip_button)
 {
 	SIPINFO sip = { 0 };
@@ -27,15 +46,13 @@ void ce_mobile_work_area(RECT *area, int reserve_sip_button)
 		if (IntersectRect(&visible, area, &sip.rcVisibleDesktop))
 			*area = visible;
 	} else if (reserve_sip_button) {
-		HWND button = FindWindow(L"MS_SIPBUTTON", NULL);
-		RECT bounds;
 		int height = GetSystemMetrics(SM_CYMENU);
 		int bottom = GetSystemMetrics(SM_CYSCREEN) - (height > 26 ? height : 26);
+		RECT bounds;
 
 		/* Some shells leave the keyboard button inside SPI_GETWORKAREA. */
-		if (button && IsWindowVisible(button) && GetWindowRect(button, &bounds) &&
-		    bounds.top > area->top + (area->bottom - area->top) / 2 &&
-		    bounds.bottom > bounds.top && bounds.left < area->right && bounds.right > area->left)
+		if (sip_button_over(area, &bounds) &&
+		    IsWindowVisible(FindWindow(L"MS_SIPBUTTON", NULL)))
 			bottom = bounds.top;
 		if (bottom > area->top && bottom < area->bottom)
 			area->bottom = bottom;

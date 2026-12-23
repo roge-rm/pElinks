@@ -98,6 +98,7 @@ void stop_image_request(void);
 BOOL start_activity_timer(HWND window);
 void set_title(HWND window);
 void show_address(const char *url);
+int clear_rows(void);
 int scroll_limit(void);
 void scroll_page(HWND window, int old_top);
 void page_rectangle(HWND window, RECT *rectangle);

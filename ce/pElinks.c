@@ -388,9 +388,30 @@ void set_title(HWND window)
 		display_title(window, APP_NAME);
 }
 
+/* The rows of the page area that the keyboard button doesn't cover. */
+int clear_rows(void)
+{
+#ifdef PELINKS_WINDOWS_MOBILE
+	RECT area, bar;
+
+	/* The scroll bar is as tall as the page area, also while it is hidden. */
+	if (page_scroll && GetWindowRect(GetParent(page_scroll), &area) &&
+	    GetWindowRect(page_scroll, &bar)) {
+		int spare = int_max(0, bar.bottom - bar.top - rows * cell_height);
+		int covered;
+
+		area.top = bar.top;
+		area.bottom = bar.bottom;
+		covered = int_max(0, ce_mobile_covered_height(&area) - spare);
+		return int_max(1, rows - (covered + cell_height - 1) / cell_height);
+	}
+#endif
+	return rows;
+}
+
 int scroll_limit(void)
 {
-	return page ? int_max(0, ce_page_height(page) - rows) : 0;
+	return page ? int_max(0, ce_page_height(page) - clear_rows()) : 0;
 }
 
 #ifdef PELINKS_WINDOWS_MOBILE
@@ -466,7 +487,7 @@ static void sync_page_scroll(HWND window)
 
 	bar.cbSize = sizeof(bar);
 	bar.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
-	bar.nMax = ce_page_height(page) - 1;
+	bar.nMax = scroll_limit() + rows - 1;
 	bar.nPage = rows;
 	bar.nPos = current.top;
 	SetScrollInfo(page_scroll, SB_CTL, &bar, TRUE);
@@ -493,7 +514,7 @@ static void move_place(const struct ce_page *next)
 		place.kind = PLACE_TEXT;
 		place.row = ce_place_find(next, &place.text);
 	}
-	current.top = int_max(0, int_min(place.row, ce_page_height(next) - rows));
+	current.top = int_max(0, int_min(place.row, ce_page_height(next) - clear_rows()));
 }
 
 static void refresh_page(HWND window)
@@ -1747,7 +1768,7 @@ static void find_text(HWND window, int again)
 		search_match = result;
 		has_match = 1;
 		current.active = -1;
-		if (result.row < current.top || result.row >= current.top + rows)
+		if (result.row < current.top || result.row >= current.top + clear_rows())
 			current.top = result.row;
 		scroll_page(window, old_top);
 		invalidate_link(window, old_active);
@@ -1911,8 +1932,8 @@ static void move_focus(HWND window, int step)
 	row = ce_page_link_row(page, current.active);
 	if (row < current.top)
 		current.top = row;
-	else if (row >= current.top + rows)
-		current.top = row - rows + 1;
+	else if (row >= current.top + clear_rows())
+		current.top = row - clear_rows() + 1;
 	scroll_page(window, old_top);
 	if (old_active != current.active) {
 		invalidate_link(window, old_active);
@@ -2744,8 +2765,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		switch (LOWORD(wparam)) {
 		case SB_LINEUP: --current.top; break;
 		case SB_LINEDOWN: ++current.top; break;
-		case SB_PAGEUP: current.top -= int_max(1, rows - 1); break;
-		case SB_PAGEDOWN: current.top += int_max(1, rows - 1); break;
+		case SB_PAGEUP: current.top -= int_max(1, clear_rows() - 1); break;
+		case SB_PAGEDOWN: current.top += int_max(1, clear_rows() - 1); break;
 		case SB_TOP: current.top = 0; break;
 		case SB_BOTTOM: current.top = scroll_limit(); break;
 		case SB_ENDSCROLL:
@@ -3032,8 +3053,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 			return 0;
 		case VK_UP: --current.top; break;
 		case VK_DOWN: ++current.top; break;
-		case VK_PRIOR: current.top -= rows - 1; break;
-		case VK_NEXT: current.top += rows - 1; break;
+		case VK_PRIOR: current.top -= int_max(1, clear_rows() - 1); break;
+		case VK_NEXT: current.top += int_max(1, clear_rows() - 1); break;
 		case VK_HOME: current.top = 0; break;
 		case VK_END: current.top = scroll_limit(); break;
 		default:
