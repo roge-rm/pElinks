@@ -6,6 +6,7 @@
 #include "util/conv.h"
 #include "util/memory.h"
 #include "http_wire.h"
+#include "http_parts.h"
 #ifdef CONFIG_CE_GZIP
 #include "http_gzip.h"
 #endif
@@ -188,6 +189,8 @@ static enum ce_http_error read_header(struct ce_http_wire *wire)
 					 wire->gzip, &wire->body_limit, &wire->streamed);
 	if (!error && wire->streamed && (!wire->write_body || wire->gzip))
 		error = CE_HTTP_BAD_RESPONSE;
+	if (!error && wire->status == 200 && !wire->streamed && wire->body_limit == CE_HTTP_MAX_BODY)
+		error = parts_open(wire);
 	if (!error && !transfer && length && wire->remaining > wire->body_limit)
 		error = CE_HTTP_TOO_LARGE;
 
@@ -265,6 +268,8 @@ int ce_http_wire_start(struct ce_http_wire *wire, int body_limit)
 	wire->reusable = 0;
 	wire->trailing = 0;
 	wire->streamed = 0;
+	wire->parts = NULL;
+	wire->part_count = 0;
 	wire->begin_body = NULL;
 	wire->write_body = NULL;
 	wire->body_context = NULL;
@@ -311,6 +316,10 @@ enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data
 				error = wire->write_body(wire->body_context, data, count);
 				if (error)
 					return error;
+			} else if (wire->parts) {
+				error = parts_feed(wire, data, count);
+				if (error)
+					return error;
 			} else if (!add_bytes_to_string(&wire->body, data, count)) {
 				return CE_HTTP_NO_MEMORY;
 			}
@@ -345,6 +354,11 @@ enum ce_http_error ce_http_wire_end(struct ce_http_wire *wire)
 
 enum ce_http_error ce_http_wire_decode(struct ce_http_wire *wire)
 {
+	if (wire->parts) {
+		enum ce_http_error error = parts_finish(wire);
+		wire->part_count = wire->parts->count;
+		return error;
+	}
 #ifdef CONFIG_CE_GZIP
 	/* An empty reply has no gzip header or trailer. */
 	if (wire->gzip && wire->body.length) {
@@ -365,7 +379,32 @@ enum ce_http_error ce_http_wire_decode(struct ce_http_wire *wire)
 	return CE_HTTP_OK;
 }
 
+char *ce_http_wire_part(struct ce_http_wire *wire, int index, int *length)
+{
+	struct ce_parts *parts = wire->parts;
+	char *data;
+
+	if (index < 0 || index >= wire->part_count)
+		return NULL;
+	*length = parts->offset[index + 1] - parts->offset[index];
+	data = mem_alloc(*length + 1);
+	if (!data)
+		return NULL;
+	if (!ce_store_read(parts->file, parts->offset[index], data, *length)) {
+		mem_free(data);
+		return NULL;
+	}
+	data[*length] = 0;
+	return data;
+}
+
 void ce_http_wire_close(struct ce_http_wire *wire)
 {
+	if (wire->parts) {
+		mem_free_if(wire->parts->gzip);
+		ce_store_close(wire->parts->file);
+		mem_free(wire->parts);
+		wire->parts = NULL;
+	}
 	done_string(&wire->body);
 }

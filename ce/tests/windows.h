@@ -95,7 +95,7 @@ BOOL GetOpenFileName(OPENFILENAME *choice);
 #define FAKE_FILES 16
 struct fake_file {
 	WCHAR path[MAX_PATH];
-	unsigned char data[65536];
+	unsigned char data[256 * 1024];
 	DWORD size;
 	DWORD id;
 	int used;

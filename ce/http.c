@@ -664,6 +664,7 @@ static void finish_response(struct ce_http_request *request, unsigned long now)
 	forget_secret(&request->auth_token);
 	request->response.url = struri(request->uri);
 	request->response.status = request->wire.status;
+	request->response.part_count = request->wire.part_count;
 	request->response.header = request->wire.header;
 	request->response.streamed = request->wire.streamed;
 	request->response.body = request->wire.streamed ? NULL : request->wire.body.source;
@@ -1074,6 +1075,19 @@ unsigned long ce_http_received(const struct ce_http_request *request)
 const struct ce_http_response *ce_http_response(const struct ce_http_request *request)
 {
 	return request->stage == CE_HTTP_COMPLETE ? &request->response : NULL;
+}
+
+char *ce_http_part(struct ce_http_request *request, int index, int *length)
+{
+	return ce_http_wire_part(&request->wire, index, length);
+}
+
+void ce_http_use_part(struct ce_http_request *request, int index, char *data, int length)
+{
+	mem_free(request->wire.body.source);
+	request->wire.body.source = request->response.body = data;
+	request->wire.body.length = request->response.length = length;
+	request->response.part = index;
 }
 
 void ce_http_close(struct ce_http_request *request)

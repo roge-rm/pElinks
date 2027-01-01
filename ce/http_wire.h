@@ -19,6 +19,8 @@ enum ce_http_framing {
 
 struct ce_http_wire {
 	struct string body;
+	struct ce_parts *parts;
+	int part_count;
 	enum ce_http_framing framing;
 	char header[CE_HTTP_MAX_HEADER + 1];
 	char line[256];
@@ -41,6 +43,7 @@ struct ce_http_wire {
 	void *body_context;
 };
 
+char *ce_http_wire_part(struct ce_http_wire *wire, int index, int *length);
 int ce_http_wire_start(struct ce_http_wire *wire, int body_limit);
 enum ce_http_error ce_http_wire_read(struct ce_http_wire *wire, const char *data, int length);
 enum ce_http_error ce_http_wire_end(struct ce_http_wire *wire);

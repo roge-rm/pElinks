@@ -401,7 +401,7 @@ UInt16 palm_pollen_port(void)
 
 Boolean palm_local_available(void)
 {
-	return true;
+	return false;
 }
 
 Boolean palm_local_resolve(const Char *base, const Char *reference, Char output[PALM_URL_CAPACITY])

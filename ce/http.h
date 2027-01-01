@@ -60,6 +60,7 @@ struct ce_http_response {
 	int length;
 	int status;
 	int streamed;
+	int part, part_count;
 	/* The reply gave no length and was cut off. */
 	int incomplete;
 };
@@ -95,6 +96,8 @@ void ce_http_resumed(struct ce_http_request *request, unsigned long now);
 unsigned long ce_http_received(const struct ce_http_request *request);
 enum ce_http_error ce_http_error(const struct ce_http_request *request, int *native_error);
 const struct ce_http_response *ce_http_response(const struct ce_http_request *request);
+char *ce_http_part(struct ce_http_request *request, int index, int *length);
+void ce_http_use_part(struct ce_http_request *request, int index, char *data, int length);
 void ce_http_close(struct ce_http_request *request);
 
 /* Empty selects a direct connection. Changes apply to new requests. */

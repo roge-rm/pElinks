@@ -66,7 +66,14 @@ Forms support GET, URL-encoded POST and multipart uploads. Choose a file
 in the form, then submit it. The whole upload can be up to 128 KiB.
 Other forms can be up to 64 KiB once encoded, and a text field holds up to
 4096 characters.
-Web pages and gzip-encoded downloads can be up to 512 KiB after
+HTTP and HTTPS pages served as HTML can be up to 8 MiB before and
+after decompression. Above 32 KiB, pElinks removes scripts, styles and
+comments. If more than 16 KiB remains, use **View > Next Part** and
+**Previous Part**. The parts stay in temporary storage until you leave
+the page. **Save Page** saves the part on screen. Forms and links that
+span parts may not work.
+
+Other pages and gzip-encoded downloads can be up to 512 KiB after
 decompression. Other HTTP downloads are saved to your chosen location as
 they arrive, up to 16 MiB. The title shows the bytes received. If the
 finished file can't be renamed, pElinks keeps it and shows its temporary

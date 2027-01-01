@@ -31,10 +31,21 @@ mode, so cookies marked Secure aren't kept or sent. Pollen verifies the site's c
 the fast pre-shared key handshake without forward secrecy. **On Palm**
 uses the Palm's own TLS in the ARM build.
 
+For Wikipedia over IR, turn on **Settings > Dial-up > Web proxy** and
+Wikipedia mode on Pollen. Choose **Tab > Pollen Wikipedia** on the Palm.
+Pollen sends the introduction and a list of sections. Tap a section to
+read it, or choose **Save: Palm Doc** to download the article. **Tab >
+Pollen web** opens Pollen's address and search page. Both shortcuts use
+plain HTTP over IR, even with Paired selected.
+
 An HTTP proxy can be set in **Prefs > Proxy** as a hostname or
 `host:port`. The default port is 8080. Clear the field to connect
-directly. On the ARM build, HTTPS can use a CONNECT tunnel. For HTTPS
-through Pollen, leave the proxy field empty. pElinks prompts for HTTP Basic
+directly. On the ARM build, HTTPS can use a CONNECT tunnel. Pollen's proxy at
+`192.168.250.1:8080` handles HTTP only. HTTPS keeps using your HTTPS
+setting. On firmware with pass-through support, check **Raw pages from
+Pollen** to let pElinks process the original HTML. Checking it with an
+empty field fills in Pollen's address. The two Pollen shortcuts still
+use Pollen's filter. Uncheck it and clear the address to connect directly. pElinks prompts for HTTP Basic
 sign-in. It keeps one sign-in for reuse until you leave the app.
 
 pElinks saves the certificate of each Gemini site you open, up to 32
@@ -53,15 +64,31 @@ styles support basic selectors and display, bold text and whitespace
 rules. Images load one at a time and display in colour where the screen
 mode and free heap allow it. Stop cancels the remaining downloads.
 
-Pages can use up to 48 KiB of source after gzip decompression, depending
-on available heap. With
-images or tabs open, there may be room for a smaller page. **Tab** lets
+Large HTTP and HTTPS pages served as HTML switch to reader mode.
+To use it for small pages too, check **Reader mode** in **Prefs > Settings**.
+pElinks removes scripts, styles and comments and keeps the text and links
+in temporary internal storage while the page is open. Use **Next page**
+at the bottom or choose **Tab > Next page** or **Previous page**.
+**Tab > Load images** loads pictures for the part on screen.
+Find and Save page work on the current part.
+
+The reader accepts up to 16 MiB before and after decompression, with room
+for 1,024 parts of about 8 KiB each, depending on free storage. Large forms
+and tags may not fit. Other pages can use up to 48 KiB of source, depending
+on free heap.
+
+**Tab** lets
 you open, switch and close up to four tabs. Only the active tab loads.
 If a page needs more memory, pElinks closes the one on screen first and
 loads the page again. It asks before closing a page with changes in its form.
 Tap a form field to edit it, then tap the submit button. Forms can send
 GET, URL-encoded POST and multipart POST. You can edit up to 128
 characters in a field, and pElinks asks first when a field holds more.
+
+Tap a link ending in .prc or .pdb and choose **Install** to install it
+in internal memory. Leave room for the download and the installed copy.
+An existing database with the same name stays in place. With a card,
+you can choose **Save to card** instead.
 
 On a Palm with a mounted VFS card, use **Page > Open card file** or
 **Save page to card**. Open HTML and plain text or save the current

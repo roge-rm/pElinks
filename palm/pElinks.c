@@ -4,6 +4,7 @@
 
 #include "../version.h"
 #include "http.h"
+#include "article.h"
 #include "cookie.h"
 #include "local.h"
 #ifdef PALM_OS5
@@ -22,6 +23,7 @@
 #define PREF_ID 0
 #define PREF_VERSION 1
 #define BROWSER_PREF_ID 1
+#define POLLEN_RAW 16U
 #define HISTORY_PREF_ID 2
 #define COOKIE_PREF_ID 3
 #define BOOKMARK_LIMIT 8
@@ -70,7 +72,7 @@ struct location {
 	Char url[PALM_URL_CAPACITY];
 	Int16 row;
 	Boolean at_image;
-	UInt16 document;
+	UInt16 document, part;
 };
 
 struct preferences {
@@ -94,12 +96,14 @@ static struct browser_preferences {
 	Char proxy[128];
 } browser_preferences;
 
-static struct saved_history {
+/* Let the linker place the history. Local BSS and UI code exceed a 68k word displacement. */
+struct saved_history {
 	UInt16 count;
 	Char urls[HISTORY_LIMIT][PALM_URL_CAPACITY];
-} recent;
+} palm_recent;
 
 struct parked_tab {
+	struct article *article;
 	struct palm_page *page;
 	Boolean html;
 	Boolean incomplete;
@@ -124,6 +128,8 @@ static struct palm_sheets *page_sheets;
 static enum palm_http_asset request_asset;
 static unsigned int asset_next, load_options;
 static struct palm_page *page;
+static struct article *article;
+static UInt16 response_part;
 static Boolean page_html, page_incomplete;
 static struct location current;
 static UInt16 last_document;
@@ -318,7 +324,13 @@ static const Char *page_status(void)
 		return "Reload to open this page.";
 	if (page && page_incomplete)
 		return "Page may be incomplete.";
-	return page && palm_page_truncated(page) ? "Page shortened." : NULL;
+	if (page && palm_page_truncated(page))
+		return "Page shortened.";
+	if (article_count(article) > 1) {
+		StrPrintF(transfer_status, "Page %u of %u", current.part + 1, article_count(article));
+		return transfer_status;
+	}
+	return NULL;
 }
 
 static void discard_request(void)
@@ -377,6 +389,8 @@ static Boolean release_page(void)
 	save_location();
 	current = history[history_position];
 	palm_page_free(page);
+	article_close(article);
+	article = NULL;
 	page = NULL;
 	page_incomplete = false;
 	matched_row = -1;
@@ -461,6 +475,9 @@ static Boolean display_response(void)
 	}
 	opened.row = top;
 	palm_page_free(page);
+	article_close(article);
+	article = palm_http_take_article(page_response);
+	current.part = response_part;
 	page = loaded;
 	page_html = palm_http_is_html(page_response);
 	page_incomplete = palm_http_incomplete(page_response);
@@ -573,16 +590,25 @@ static void step_request(void)
 		return;
 	}
 	if (state == PALM_HTTP_DONE && palm_http_saved(request)) {
+		status = palm_http_saved(request);
 		discard_request();
-		status = "Download saved.";
 		draw_page();
 		return;
 	}
 	if (request_asset == PALM_HTTP_PAGE && state == PALM_HTTP_DONE) {
 		page_response = request;
 		request = NULL;
+		response_part = 0;
+		if (pending_navigation == NAV_HISTORY)
+			response_part = history[requested_position].part;
+		else if (pending_navigation == NAV_RELOAD)
+			response_part = current.part;
+		if (response_part && !palm_http_select_part(page_response, response_part))
+			response_part = 0;
 		asset_next = 0;
-		if (palm_http_is_html(page_response))
+		if (palm_http_is_article(page_response))
+			load_options = PALM_READER_IMAGES;
+		else if (palm_http_is_html(page_response))
 			page_sheets = palm_sheets_collect(palm_http_body(page_response),
 							 palm_http_length(page_response), load_options);
 		if (start_next_asset(PALM_HTTP_STYLESHEET)) {
@@ -617,7 +643,7 @@ static void step_request(void)
 	}
 	if (page_response) {
 		asset_next = 0;
-		if (!display_response()) {
+		if (!display_response() || article) {
 			draw_page();
 			return;
 		}
@@ -697,6 +723,7 @@ static void *dialog_object(FormType *dialog, UInt16 id)
 }
 
 static UInt16 prompt_accept;
+static Boolean proxy_raw;
 
 static Boolean prompt_event(EventPtr event)
 {
@@ -738,7 +765,11 @@ static Boolean prompt_with_title(UInt16 form_id, UInt16 field_id, UInt16 accept_
 	prompt_accept = accept_id;
 	if (form_id != WebTextForm)
 		FrmSetEventHandler(dialog, prompt_event);
+	if (form_id == ProxyForm)
+		CtlSetValue(dialog_object(dialog, ProxyRaw), !!(browser_preferences.reader_options & POLLEN_RAW));
 	accepted = FrmDoDialog(dialog) == accept_id;
+	if (form_id == ProxyForm && accepted)
+		proxy_raw = CtlGetValue(dialog_object(dialog, ProxyRaw));
 	text = FldGetTextPtr(field);
 	if (accepted) {
 		value[0] = 0;
@@ -795,14 +826,37 @@ static void sign_in(void)
 
 static void choose_download(void)
 {
-	Char path[PALM_URL_CAPACITY] = "/download.dat";
+	Char path[PALM_URL_CAPACITY];
 	const Char *error;
+	Boolean card = palm_local_available(), install = false;
 
-	if (!prompt_with_title(SaveForm, SaveField, SaveOK, path, sizeof(path), "Save download")) {
+	if (palm_http_download_path(request, path)) {
+		Char label[33];
+		UInt16 choice, length = StrLen(path + 1);
+
+		copy_text(label, path + 1, sizeof(label));
+		if (length >= sizeof(label)) {
+			StrCopy(label + 20, "...");
+			StrCopy(label + 23, path + 1 + length - 9);
+		}
+		choice = FrmCustomAlert(card ? InstallCardAlert : InstallAlert, label, "", "");
+
+		if (choice && (!card || choice != 1)) {
+			stop_request();
+			return;
+		}
+		install = choice == 0;
+	} else if (!card) {
+		discard_request();
+		status = "Insert a card to download.";
+		draw_page();
+		return;
+	}
+	if (!install && !prompt_with_title(SaveForm, SaveField, SaveOK, path, sizeof(path), "Save download")) {
 		stop_request();
 		return;
 	}
-	if (palm_http_download(request, path, &error)) {
+	if (palm_http_download(request, install ? NULL : path, &error)) {
 		transfer_display = 0;
 		status = "Downloading...";
 	} else {
@@ -830,31 +884,33 @@ static void apply_browser_preferences(void)
 {
 	palm_http_use_pollen(browser_preferences.https_mode != HTTPS_DEFAULT);
 	palm_reader_options = browser_preferences.reader_options;
+	palm_http_reader((palm_reader_options & PALM_READER_MODE) != 0);
 	palm_http_set_proxy(browser_preferences.proxy);
+	palm_http_pollen_raw(!!(browser_preferences.reader_options & POLLEN_RAW));
 }
 
 static void save_recent(void)
 {
-	Boolean keep = browser_preferences.save_history && recent.count;
+	Boolean keep = browser_preferences.save_history && palm_recent.count;
 
 	PrefSetAppPreferences(APP_CREATOR, HISTORY_PREF_ID, PREF_VERSION,
-			      keep ? &recent : NULL, keep ? sizeof(recent) : 0, true);
+			      keep ? &palm_recent : NULL, keep ? sizeof(palm_recent) : 0, true);
 }
 
 static void remember_url(const Char *url)
 {
 	UInt16 index;
 
-	for (index = 0; index < recent.count; ++index)
-		if (!StrCompare(url, recent.urls[index]))
+	for (index = 0; index < palm_recent.count; ++index)
+		if (!StrCompare(url, palm_recent.urls[index]))
 			break;
 	if (index == HISTORY_LIMIT)
 		--index;
 	if (index > 0)
-		MemMove(recent.urls[1], recent.urls[0], index * PALM_URL_CAPACITY);
-	if (index == recent.count && recent.count < HISTORY_LIMIT)
-		++recent.count;
-	StrCopy(recent.urls[0], url);
+		MemMove(palm_recent.urls[1], palm_recent.urls[0], index * PALM_URL_CAPACITY);
+	if (index == palm_recent.count && palm_recent.count < HISTORY_LIMIT)
+		++palm_recent.count;
+	StrCopy(palm_recent.urls[0], url);
 	if (browser_preferences.save_history)
 		save_recent();
 }
@@ -895,8 +951,8 @@ static void edit_settings(void)
 	struct browser_preferences edited = browser_preferences;
 	UInt16 selected, i;
 	Boolean saved = false;
-	static const UInt16 controls[] = { SettingsStyles, SettingsExternal, SettingsImages };
-	static const UInt16 options[] = { PALM_READER_STYLES, PALM_READER_EXTERNAL, PALM_READER_IMAGES };
+	static const UInt16 controls[] = { SettingsStyles, SettingsExternal, SettingsImages, SettingsReader };
+	static const UInt16 options[] = { PALM_READER_STYLES, PALM_READER_EXTERNAL, PALM_READER_IMAGES, PALM_READER_MODE };
 
 	if (!dialog)
 		return;
@@ -929,7 +985,7 @@ static void edit_settings(void)
 			FrmAlert(InvalidPairing);
 			continue;
 		}
-		edited.reader_options = 0;
+		edited.reader_options &= POLLEN_RAW;
 		for (i = 0; i < sizeof(controls) / sizeof(*controls); ++i)
 			if (CtlGetValue(dialog_object(dialog, controls[i])))
 				edited.reader_options |= options[i];
@@ -967,11 +1023,17 @@ static void edit_proxy(void)
 	StrCopy(address, browser_preferences.proxy);
 	if (!prompt(ProxyForm, ProxyField, ProxyOK, address, sizeof(address)))
 		return;
+	if (proxy_raw && !*address)
+		StrCopy(address, PALM_POLLEN_HOST ":8080");
 	if (!palm_http_set_proxy(address)) {
 		status = "Enter a proxy hostname and optional port.";
 	} else {
 		stop_request();
 		StrCopy(browser_preferences.proxy, address);
+		browser_preferences.reader_options &= ~POLLEN_RAW;
+		if (proxy_raw)
+			browser_preferences.reader_options |= POLLEN_RAW;
+		palm_http_pollen_raw(proxy_raw);
 		PrefSetAppPreferences(APP_CREATOR, BROWSER_PREF_ID, PREF_VERSION,
 				      &browser_preferences, sizeof(browser_preferences), true);
 		status = "Proxy settings saved.";
@@ -987,7 +1049,7 @@ static void show_history(void)
 	UInt16 i, action;
 	Int16 selected;
 
-	if (!recent.count) {
+	if (!palm_recent.count) {
 		status = "No history.";
 		draw_page();
 		return;
@@ -997,16 +1059,16 @@ static void show_history(void)
 		return;
 	setup_input_area(dialog);
 	list = dialog_object(dialog, HistoryList);
-	for (i = 0; i < recent.count; ++i)
-		urls[i] = recent.urls[i];
-	LstSetListChoices(list, urls, recent.count);
+	for (i = 0; i < palm_recent.count; ++i)
+		urls[i] = palm_recent.urls[i];
+	LstSetListChoices(list, urls, palm_recent.count);
 	LstSetSelection(list, 0);
 	action = FrmDoDialog(dialog);
 	selected = LstGetSelection(list);
 	FrmDeleteForm(dialog);
 	restore_main_form();
-	if (action == HistoryOpen && selected >= 0 && selected < recent.count)
-		navigate(recent.urls[selected], NAV_OPEN, NULL);
+	if (action == HistoryOpen && selected >= 0 && selected < palm_recent.count)
+		navigate(palm_recent.urls[selected], NAV_OPEN, NULL);
 }
 
 static void open_address(void)
@@ -1052,6 +1114,55 @@ static Boolean same_document(const Char *a, const Char *b)
 	return (!*a || *a == '#') && (!*b || *b == '#');
 }
 
+static Boolean show_part(UInt16 part, const Char *fragment)
+{
+	UInt16 length;
+	Char *source;
+	struct palm_page *loaded;
+	Int16 row;
+
+	if (request || part >= article_count(article))
+		return false;
+	source = article_read(article, part, &length);
+	if (!source)
+		return false;
+	/* Most parts cannot contain the requested anchor. */
+	if (fragment && *fragment && !StrChr(fragment, '%') && !StrChr(fragment, '&') &&
+	    !StrStr(source, fragment) && !StrChr(source, '&')) {
+		MemPtrFree(source);
+		return false;
+	}
+	loaded = palm_page_render(source, length, glyph_widths, bold_glyph_widths, page_width,
+				  true, PALM_READER_IMAGES, NULL);
+	if (!loaded) {
+		MemPtrFree(source);
+		return false;
+	}
+	palm_page_set_source(loaded, source, length);
+	row = fragment ? palm_page_anchor(loaded, fragment) : 0;
+	if (row < 0) {
+		palm_page_free(loaded);
+		return false;
+	}
+	save_location();
+	palm_page_free(page);
+	page = loaded;
+	current.part = part;
+	current.row = row;
+	opened.shown = matched_row = -1;
+	status = page_status();
+	return true;
+}
+
+static void turn_page(Int16 direction)
+{
+	if (!show_part(current.part + direction, NULL))
+		status = "Page unavailable.";
+	else
+		add_location();
+	draw_page();
+}
+
 static void move_history(Int16 direction)
 {
 	Int16 target = (Int16)history_position + direction;
@@ -1064,7 +1175,13 @@ static void move_history(Int16 direction)
 	if (target < 0 || target >= history_count)
 		return;
 	if (page && history[target].document == current.document) {
-		save_location();
+		if (history[target].part == current.part)
+			save_location();
+		else if (!show_part(history[target].part, NULL)) {
+			status = "Page unavailable.";
+			draw_page();
+			return;
+		}
 		history_position = target;
 		current = history[target];
 		current.row = palm_page_shown_row(page, current.row, current.at_image);
@@ -1407,6 +1524,10 @@ static Boolean follow(Int16 row, Int16 column)
 	href = palm_page_link(page, row, column, &field);
 	if (!href)
 		return false;
+	if (article && (!StrCompare(href, "#pelinks-next") || !StrCompare(href, "#pelinks-prev"))) {
+		turn_page(!StrCompare(href, "#pelinks-next") ? 1 : -1);
+		return true;
+	}
 	if (!palm_url_resolve(current.url, href, url)) {
 		status = "Could not open this link.";
 		draw_page();
@@ -1415,7 +1536,18 @@ static Boolean follow(Int16 row, Int16 column)
 	anchor = StrChr(url, '#');
 	if (anchor && same_document(url, current.url)) {
 		Int16 target = anchor[1] ? palm_page_anchor(page, anchor + 1) : 0;
+		UInt16 i;
 
+		if (target < 0 && article) {
+			for (i = 0; i < article_count(article); ++i) {
+				if (i != current.part && show_part(i, anchor + 1)) {
+					copy_text(current.url, url, sizeof(current.url));
+					add_location();
+					draw_page();
+					return true;
+				}
+			}
+		}
 		if (target >= 0) {
 			save_location();
 			copy_text(current.url, url, sizeof(current.url));
@@ -1667,6 +1799,7 @@ static Boolean park_tab(void)
 	}
 	discard_request();
 	tab->page = page;
+	tab->article = article;
 	tab->html = page_html;
 	tab->incomplete = page_incomplete;
 	tab->current = current;
@@ -1687,6 +1820,7 @@ static void restore_tab(UInt16 index)
 	active_tab = index;
 	if (tab) {
 		page = tab->page;
+		article = tab->article;
 		page_html = tab->html;
 		page_incomplete = tab->incomplete;
 		current = tab->current;
@@ -1700,6 +1834,7 @@ static void restore_tab(UInt16 index)
 		tabs[index] = NULL;
 	} else {
 		page = NULL;
+		article = NULL;
 		MemSet(&current, sizeof(current), 0);
 		history_count = history_position = 0;
 		find_text[0] = 0;
@@ -1768,6 +1903,7 @@ static void close_tab(void)
 	}
 	discard_request();
 	palm_page_free(page);
+	article_close(article);
 	--tab_count;
 	MemMove(tabs + index, tabs + index + 1, (tab_count - index) * sizeof(tabs[0]));
 	tabs[tab_count] = NULL;
@@ -1781,6 +1917,7 @@ static void free_parked_tabs(void)
 	for (index = 0; index < tab_count; ++index)
 		if (tabs[index]) {
 			palm_page_free(tabs[index]->page);
+			article_close(tabs[index]->article);
 			MemPtrFree(tabs[index]);
 			tabs[index] = NULL;
 		}
@@ -1809,6 +1946,20 @@ static Boolean handle_action(UInt16 id)
 	case MainBookmarksButton:
 	case MenuBookmarks: show_bookmarks(); return true;
 	case MenuFollowLink: follow_first_link(); return true;
+	case MenuLoadImages:
+		if (!request) {
+			asset_next = 0;
+			status = article && start_next_asset(PALM_HTTP_IMAGE) ?
+				 "Loading images..." : "No article images.";
+			draw_page();
+		}
+		return true;
+	case MenuPollen: navigate("http://" PALM_POLLEN_HOST "/go", NAV_OPEN, NULL); return true;
+	case MenuWiki:
+		navigate("http://" PALM_POLLEN_HOST "/go?u=https%3A%2F%2Fwww.wikipedia.org%2F", NAV_OPEN, NULL);
+		return true;
+	case MenuNextPart: turn_page(1); return true;
+	case MenuPrevPart: turn_page(-1); return true;
 	case MenuSettings: edit_settings(); return true;
 	case MenuProxy: edit_proxy(); return true;
 	case MenuOpenFile: open_local_page(); return true;
@@ -1825,7 +1976,7 @@ static Boolean handle_action(UInt16 id)
 		draw_page();
 		return true;
 	case MenuClearHistory:
-		MemSet(&recent, sizeof(recent), 0);
+		MemSet(&palm_recent, sizeof(palm_recent), 0);
 		save_recent();
 		status = "History cleared.";
 		draw_page();
@@ -1978,6 +2129,15 @@ static Boolean handle_form(EventPtr event)
 		switch (key) {
 		case chrPageUp:
 		case chrPageDown:
+			if (!request && key == chrPageDown && current.row == last_row() &&
+			    current.part + 1 < article_count(article)) {
+				turn_page(1);
+				return true;
+			}
+			if (!request && key == chrPageUp && article && current.part && !current.row) {
+				turn_page(-1);
+				return true;
+			}
 			if (page)
 				current.row += key == chrPageUp ? -visible_rows : visible_rows;
 			opened.shown = -1;
@@ -2022,12 +2182,12 @@ static void load_browser_preferences(void)
 		palm_cookie_load(APP_CREATOR, COOKIE_PREF_ID, palm_cookie_now());
 	if (!browser_preferences.save_history)
 		return;
-	size = sizeof(recent);
-	if (PrefGetAppPreferences(APP_CREATOR, HISTORY_PREF_ID, &recent, &size, true) != PREF_VERSION ||
-	    size != sizeof(recent) || recent.count > HISTORY_LIMIT)
-		recent.count = 0;
-	for (index = 0; index < recent.count; ++index)
-		recent.urls[index][PALM_URL_CAPACITY - 1] = 0;
+	size = sizeof(palm_recent);
+	if (PrefGetAppPreferences(APP_CREATOR, HISTORY_PREF_ID, &palm_recent, &size, true) != PREF_VERSION ||
+	    size != sizeof(palm_recent) || palm_recent.count > HISTORY_LIMIT)
+		palm_recent.count = 0;
+	for (index = 0; index < palm_recent.count; ++index)
+		palm_recent.urls[index][PALM_URL_CAPACITY - 1] = 0;
 }
 
 static void load_preferences(void)
@@ -2108,6 +2268,7 @@ UInt32 PilotMain(UInt16 command, MemPtr parameters, UInt16 flags)
 	} while (event.eType != appStopEvent);
 	discard_request();
 	palm_page_free(page);
+	article_close(article);
 	free_parked_tabs();
 	if (browser_preferences.keep_cookies)
 		palm_cookie_save(APP_CREATOR, COOKIE_PREF_ID, palm_cookie_now());

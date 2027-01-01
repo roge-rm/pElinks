@@ -22,7 +22,7 @@ PALM_INCLUDES = -I$(PALMOS) -I$(PALMOS)/Core -I$(PALMOS)/Core/System \
 include palm/pollen.mk
 -include palm/reader.mk
 
-PALM_SOURCES = palm/pElinks.c palm/http.c palm/reader.c palm/gopher.c palm/local.c palm/xbel.c palm/cookie.c palm/download.c palm/secret.c palm/gzip.c $(PALM_POLLEN_SOURCES) $(PALM_READER_SOURCES)
+PALM_SOURCES = palm/pElinks.c palm/http.c palm/article.c palm/reader.c palm/gopher.c palm/local.c palm/xbel.c palm/cookie.c palm/download.c palm/secret.c palm/gzip.c $(PALM_POLLEN_SOURCES) $(PALM_READER_SOURCES)
 PALM_HEADERS = version.h $(wildcard palm/*.h) palm/arm/bridge.h $(PALM_POLLEN_HEADERS) $(PALM_READER_HEADERS)
 PALM_ASSEMBLY = $(addprefix $(OUT)/raw/,$(notdir $(PALM_SOURCES:.c=.s)))
 PALM_OBJECTS = $(addprefix $(OUT)/obj/,$(notdir $(PALM_SOURCES:.c=.o)))
@@ -48,6 +48,8 @@ $(OUT)/raw/%.s: %.c $(PALM_HEADERS) palm/Makefile palm/pollen.mk $(wildcard palm
 		$(PALM_POLLEN_CFLAGS) $(PALM_READER_CFLAGS) \
 		$(if $(filter palm/reader_decode.c,$<),$(PALM_READER_DECODER_FLAGS)) \
 		$(if $(filter palm/cookie.c,$<),-fno-strength-reduce) -S $< -o $@
+
+$(OUT)/raw/article.s: shared/page_filter.h shared/page_gzip.h
 
 $(OUT)/segments.stamp: $(PALM_ASSEMBLY) palm/segments.txt palm/palmseg.py
 	$(PYTHON) -B palm/palmseg.py palm/segments.txt $(OUT)/segments $(PALM_ASSEMBLY)

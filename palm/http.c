@@ -1,4 +1,5 @@
 #include "http.h"
+#include "article.h"
 #include "gopher.h"
 #include "gzip.h"
 #include "download.h"
@@ -64,6 +65,7 @@ struct response_headers {
 	UInt32 total;
 	UInt16 status;
 	Char *location;
+	Char filename[128];
 	Boolean encoding_bad;
 	Boolean type_ok;
 	Boolean transfer_seen;
@@ -128,10 +130,49 @@ struct palm_http {
 	UInt16 deferred;
 	UInt32 downloaded;
 	struct palm_download *download;
-	Boolean saved;
+	struct article *article;
+	const Char *saved;
 };
 
 static Boolean use_pollen;
+static Boolean reader_mode, pollen_raw;
+
+void palm_http_pollen_raw(Boolean enabled)
+{
+	pollen_raw = enabled;
+}
+
+void palm_http_reader(Boolean enabled)
+{
+	reader_mode = enabled;
+}
+
+struct article *palm_http_take_article(struct palm_http *request)
+{
+	struct article *a = request->article;
+
+	request->article = NULL;
+	return a;
+}
+
+Boolean palm_http_is_article(const struct palm_http *request)
+{
+	return request->article != NULL;
+}
+
+Boolean palm_http_select_part(struct palm_http *request, UInt16 part)
+{
+	UInt16 length;
+	Char *source = article_read(request->article, part, &length);
+
+	if (!source)
+		return false;
+	MemPtrFree(request->body);
+	request->body = source;
+	request->length = length;
+	return true;
+}
+
 static Char proxy_host[netDNSMaxDomainName + 1];
 static UInt16 proxy_port;
 static struct basic_session {
@@ -407,6 +448,7 @@ static void fail(struct palm_http *request, const Char *message)
 {
 	request->error = message;
 	request->phase = REQUEST_FAILED;
+	article_close(palm_http_take_article(request));
 	close_network(request);
 	if (request->download) {
 		palm_download_close(request->download);
@@ -450,12 +492,57 @@ static const Char *http_error(const struct palm_http *request)
 	       "The server returned an HTTP error.";
 }
 
+/* Switch without repeating a request, including a form submission. */
+static Boolean start_article(struct palm_http *request)
+{
+	const Char *error;
+
+	request->article = article_open(request->gzip, &error);
+	if (!request->article) {
+		request->low_memory = !StrCompare(error, "Not enough memory.");
+		fail(request, error);
+		return false;
+	}
+	request->downloaded = request->length;
+	if (request->length && !article_write(request->article, request->body, request->length, &error)) {
+		fail(request, error);
+		return false;
+	}
+	if (request->body)
+		MemPtrFree(request->body);
+	request->body = NULL;
+	request->length = 0;
+	request->headers_done = true;
+	return true;
+}
+
+static Boolean article_allowed(const struct palm_http *request)
+{
+	return request->asset == PALM_HTTP_PAGE && request->html && request->headers.status == 200;
+}
+
 static void done(struct palm_http *request)
 {
 	close_network(request);
 	shrink_body(request);
-	if (request->download) {
-		const Char *message;
+	if (!request->article && !request->download && request->gzip && article_allowed(request) &&
+	    palm_gunzip_size(request->body, request->length) > body_limit(request) &&
+	    !start_article(request))
+		return;
+	if (request->article) {
+		const Char *error;
+
+		if (!article_finish(request->article, &error)) {
+			fail(request, error);
+			return;
+		}
+		request->body = article_read(request->article, 0, &request->length);
+		if (!request->body) {
+			fail(request, "Cannot read saved page.");
+			return;
+		}
+	} else if (request->download) {
+		const Char *message = NULL;
 
 		if (!palm_download_finish(request->download, &message)) {
 			fail(request, message);
@@ -463,7 +550,7 @@ static void done(struct palm_http *request)
 		}
 		palm_download_close(request->download);
 		request->download = NULL;
-		request->saved = true;
+		request->saved = message ? message : "Download saved.";
 	} else if (request->gzip && request->length) {
 		UInt16 size;
 		UInt16 limit = body_limit(request);
@@ -859,6 +946,11 @@ static void copy_host(const struct parsed_url *parsed, Char *host)
 	host[length] = 0;
 }
 
+static Boolean pollen_proxy(void)
+{
+	return proxy_port == 8080 && !StrCompare(proxy_host, PALM_POLLEN_HOST);
+}
+
 static void lookup_host(struct palm_http *request)
 {
 	struct parsed_url parsed;
@@ -871,6 +963,9 @@ static void lookup_host(struct palm_http *request)
 	copy_host(&parsed, host);
 	request->secure_ops = NULL;
 	request->proxy = *proxy_host && !parsed.gopher && !parsed.gemini;
+	/* Pollen serves /go locally and handles HTTPS separately from its HTTP proxy. */
+	if (pollen_proxy() && (parsed.secure || !StrCompare(host, PALM_POLLEN_HOST)))
+		request->proxy = false;
 	request->proxy_connect = false;
 	if (parsed.gemini) {
 #ifdef PALM_OS5
@@ -1015,6 +1110,10 @@ static void prepare_get(struct palm_http *request)
 	else
 		StrCopy(cursor, "\r\nAccept-Encoding: gzip, identity\r\nConnection: close\r\n");
 	cursor += StrLen(cursor);
+	if (request->proxy && pollen_raw && pollen_proxy() && !parsed.secure) {
+		StrCopy(cursor, "X-Pollen: raw\r\n");
+		cursor += StrLen(cursor);
+	}
 	request->basic_used = false;
 	if (request->asset == PALM_HTTP_PAGE) {
 		basic = basic_for_request(request, &parsed);
@@ -1208,11 +1307,9 @@ static void send_request(struct palm_http *request)
 			request->chunked = false;
 			if (StrChr("017h", request->gopher_type)) {
 				allocate_body(request);
-			} else if (palm_local_available()) {
+			} else {
 				request->deferred = 0;
 				request->phase = REQUEST_DOWNLOAD;
-			} else {
-				fail(request, "Insert a storage card to download this file.");
 			}
 		}
 	}
@@ -1451,6 +1548,34 @@ static void receive_cookie(const struct palm_http *request, const Char *value)
 			    value, palm_cookie_now());
 }
 
+static void attachment_name(struct response_headers *headers, const Char *value)
+{
+	const Char *end;
+
+	while ((value = StrChr(value, ';')) != NULL) {
+		++value;
+		while (*value == ' ' || *value == '\t')
+			++value;
+		if (StrNCaselessCompare(value, "filename=", 9))
+			continue;
+		value += 9;
+		if (*value == '"') {
+			end = StrChr(++value, '"');
+			if (!end)
+				return;
+		} else {
+			end = StrChr(value, ';');
+			if (!end)
+				end = value + StrLen(value);
+		}
+		if (end > value && end - value < sizeof(headers->filename)) {
+			MemMove(headers->filename, value, end - value);
+			headers->filename[end - value] = 0;
+		}
+		return;
+	}
+}
+
 /* A line over the buffer size is cut short, so only use it where the start is enough. */
 static void parse_header_line(struct palm_http *request)
 {
@@ -1495,6 +1620,8 @@ static void parse_header_line(struct palm_http *request)
 	} else if (header_is(line, length, "Content-Disposition")) {
 		headers->attachment |= !StrNCaselessCompare(value, "attachment", 10) &&
 				       (!value[10] || value[10] == ';' || value[10] == ' ');
+		if (headers->attachment && !headers->long_line)
+			attachment_name(headers, value);
 	} else if (header_is(line, length, "Location")) {
 		keep_location(request, value);
 	}
@@ -1536,7 +1663,7 @@ static void finish_headers(struct palm_http *request)
 		fail(request, http_error(request));
 	} else if (!encoding_ok) {
 		fail(request, "Unsupported HTTP encoding.");
-	} else if ((!headers->type_ok || headers->attachment) && page && palm_local_available()) {
+	} else if ((!headers->type_ok || headers->attachment) && page) {
 		if (request->gzip) {
 			if (request->identity_only || was_post) {
 				fail(request, "Compressed download is unavailable.");
@@ -1552,6 +1679,13 @@ static void finish_headers(struct palm_http *request)
 		}
 	} else if (!headers->type_ok) {
 		fail(request, "Unsupported content type.");
+	} else if (article_allowed(request) && request->expected != 0 &&
+		   (reader_mode || request->expected > (Int32)body_limit(request) ||
+		    (request->gzip && request->expected >= 24576))) {
+		if (request->expected > (Int32)DOWNLOAD_LIMIT)
+			fail(request, "Page exceeds 16 MiB.");
+		else
+			start_article(request);
 	} else {
 		allocate_body(request);
 	}
@@ -1622,10 +1756,8 @@ static void parse_gemini_header(struct palm_http *request)
 		request->chunked = false;
 		if (request->html || equals(meta, "text/plain", 10))
 			allocate_body(request);
-		else if (palm_local_available())
-			request->phase = REQUEST_DOWNLOAD;
 		else
-			fail(request, "Insert a storage card to download this file.");
+			request->phase = REQUEST_DOWNLOAD;
 		break;
 	case 3:
 		if (StrStr(meta, "://") && !gemini_url(meta)) {
@@ -1702,12 +1834,12 @@ static Int16 hex_value(Char value)
 
 static UInt32 response_length(const struct palm_http *request)
 {
-	return request->download ? request->downloaded : request->length;
+	return request->download || request->article ? request->downloaded : request->length;
 }
 
 static UInt32 response_room(const struct palm_http *request)
 {
-	if (request->download)
+	if (request->download || request->article)
 		return DOWNLOAD_LIMIT - request->downloaded;
 	return request->body_limit - request->length;
 }
@@ -1716,6 +1848,11 @@ static Boolean store_body(struct palm_http *request, const Char *bytes, UInt16 l
 {
 	const Char *message;
 
+	if (!request->download && !request->article && article_allowed(request) &&
+	    (length > response_room(request) ||
+	     (request->gzip && (UInt32)request->length + length > 24576UL)) &&
+	    !start_article(request))
+		return false;
 	if (length > response_room(request)) {
 		if (request->download)
 			fail(request, "Download exceeds 16 MiB.");
@@ -1723,7 +1860,13 @@ static Boolean store_body(struct palm_http *request, const Char *bytes, UInt16 l
 			fail_memory(request, "Page exceeds memory limit.");
 		return false;
 	}
-	if (request->download) {
+	if (request->article) {
+		if (!article_write(request->article, bytes, length, &message)) {
+			fail(request, message);
+			return false;
+		}
+		request->downloaded += length;
+	} else if (request->download) {
 		if (length && !palm_download_write(request->download, bytes, length, &message)) {
 			fail(request, message);
 			return false;
@@ -1746,6 +1889,9 @@ static Boolean chunk_size(struct palm_http *request)
 		return false;
 	do {
 		size = size * 16 + value;
+		if (!request->download && !request->article && article_allowed(request) &&
+		    size > response_room(request) && !start_article(request))
+			return false;
 		if (size > response_room(request)) {
 			if (request->download)
 				fail(request, "Download exceeds 16 MiB.");
@@ -1857,7 +2003,51 @@ Boolean palm_http_download(struct palm_http *request, const Char *path, const Ch
 	return true;
 }
 
-Boolean palm_http_saved(const struct palm_http *request)
+/* Use just the last URL component. Escaped path separators are not filenames. */
+Boolean palm_http_download_path(const struct palm_http *request, Char *path)
+{
+	const Char *p = StrStr(request->url, "://"), *start = NULL;
+	UInt16 length = 1;
+	Int16 hi, lo;
+
+	StrCopy(path, "/download.dat");
+	if (!p)
+		return false;
+	p += 3;
+	while (*p && *p != '?' && *p != '#') {
+		if (*p++ == '/')
+			start = p;
+	}
+	if (*request->headers.filename) {
+		start = request->headers.filename;
+		p = start + StrLen(start);
+	}
+	if (!start || start == p)
+		return false;
+	while (start < p) {
+		UInt8 c = *start++;
+
+		if (!*request->headers.filename && c == '%' && p - start >= 2 &&
+		    (hi = hex_value(start[0])) >= 0 && (lo = hex_value(start[1])) >= 0) {
+			c = hi * 16 + lo;
+			start += 2;
+		}
+		if (c < 32 || c == 127 || StrChr("/\\:*?\"<>|", c) || (length == 1 && c == ' ')) {
+			StrCopy(path, "/download.dat");
+			return false;
+		}
+		path[length++] = c;
+	}
+	path[length] = 0;
+	if (path[length - 1] == '.' || path[length - 1] == ' ') {
+		StrCopy(path, "/download.dat");
+		return false;
+	}
+	return length > 5 && (!StrNCaselessCompare(path + length - 4, ".prc", 4) ||
+			      !StrNCaselessCompare(path + length - 4, ".pdb", 4));
+}
+
+const Char *palm_http_saved(const struct palm_http *request)
 {
 	return request->saved;
 }
@@ -1923,7 +2113,7 @@ static void receive_response(struct palm_http *request)
 			finish_gopher(request);
 		else if (!request->headers_done || request->expected >= 0 || request->chunked)
 			fail(request, "The response ended early.");
-		else if (truncated && !request->length)
+		else if (truncated && !response_length(request))
 			fail(request, "The response ended early.");
 #ifdef PALM_OS5
 		else if (request->gemini_request)
@@ -2044,6 +2234,7 @@ void palm_http_close(struct palm_http *request)
 			MemSet(request->buffer, sizeof(request->buffer), 0);
 			MemSet(request->url, sizeof(request->url), 0);
 		}
+		article_close(request->article);
 		if (request->download)
 			palm_download_close(request->download);
 		if (request->body)

@@ -8,6 +8,12 @@
 #define PALM_POST_LIMIT 65000UL
 
 struct palm_http;
+struct article;
+Boolean palm_http_is_article(const struct palm_http *request);
+Boolean palm_http_select_part(struct palm_http *request, UInt16 part);
+struct article *palm_http_take_article(struct palm_http *request);
+void palm_http_reader(Boolean enabled);
+void palm_http_pollen_raw(Boolean enabled);
 
 enum palm_http_asset {
 	PALM_HTTP_PAGE,
@@ -55,7 +61,9 @@ void palm_http_retry(struct palm_http *request);
 UInt32 palm_http_activity(const struct palm_http *request);
 void palm_http_close(struct palm_http *request);
 Boolean palm_http_download(struct palm_http *request, const Char *path, const Char **error);
-Boolean palm_http_saved(const struct palm_http *request);
+/* Fill a PALM_URL_CAPACITY buffer and report whether the file is installable. */
+Boolean palm_http_download_path(const struct palm_http *request, Char *path);
+const Char *palm_http_saved(const struct palm_http *request);
 UInt32 palm_http_downloaded(const struct palm_http *request);
 void palm_http_auth_host(const struct palm_http *request, Char host[PALM_URL_CAPACITY]);
 Boolean palm_http_auth_encrypted(const struct palm_http *request);

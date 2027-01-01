@@ -17,7 +17,7 @@ CORE = $(wildcard $(SRC)/document/css/*.c $(SRC)/document/html/*.c $(SRC)/docume
 	protocol/header.c protocol/uri.c protocol/date.c protocol/protocol.c util/base64.c util/color.c \
 	util/conv.c util/hash.c util/memlist.c util/scanner.c util/snprintf.c util/string.c util/time.c)
 APP = $(addprefix $(ROOT)/ce/,http.c http_wire.c http_gzip.c alternate.c browser_cookie.c \
-	browser_state.c gemini_pins.c \
+	browser_state.c page_store.c gemini_pins.c \
 	browser_charset.c browser_form.c browser_history.c browser_instance.c \
 	browser_place.c browser_styles.c browser_text.c document.c japanese.c)
 SHARED = fake_windows.c fake_net.c fake_support.c

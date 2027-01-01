@@ -5,6 +5,7 @@
 #define PALM_READER_STYLES 1U
 #define PALM_READER_EXTERNAL 2U
 #define PALM_READER_IMAGES 4U
+#define PALM_READER_MODE 8U
 
 extern unsigned int palm_reader_options;
 

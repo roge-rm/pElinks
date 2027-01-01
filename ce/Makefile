@@ -66,7 +66,7 @@ ELINKS_SOURCES += $(wildcard $(ELINKS_SRC)/document/html/parser/*.c)
 NATIVE_OBJECTS = $(addprefix $(OUT)/,pElinks.obj runtime.obj support.obj net.obj net_ras.obj \
 	library.obj gemini_pins.obj image_bitmap.obj browser_dialog.obj browser_edit.obj \
 	browser_find.obj browser_history.obj browser_instance.obj browser_memory.obj browser_network.obj browser_place.obj \
-	browser_save.obj browser_state.obj browser_text.obj browser_toolbar.obj browser_xbel.obj) $(CE_ARCH_OBJECTS)
+	browser_save.obj page_store.obj browser_state.obj browser_text.obj browser_toolbar.obj browser_xbel.obj) $(CE_ARCH_OBJECTS)
 CORE_OBJECTS = $(patsubst %.c,$(OUT)/core/%.obj,$(ELINKS_SOURCES) ce/document.c ce/http.c ce/http_wire.c ce/http_gzip.c \
 	ce/alternate.c ce/browser_charset.c ce/browser_cookie.c ce/browser_form.c ce/browser_styles.c \
 	ce/image_decode.c ce/japanese.c)

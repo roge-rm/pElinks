@@ -37,6 +37,53 @@ static void bad(const char *text, enum ce_http_error expected)
 
 #define OK "HTTP/1.1 200 OK\r\n"
 
+static void compressed_page(void)
+{
+	static const char header[] = OK "Content-Type: text/html\r\nContent-Encoding: gzip\r\n\r\n";
+	static const char data[] = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xb3\x29\xb0\xf3\x48\xcd\xc9\xc9\xb7\xd1\x2f\xb0\x03\x00\xe7\x79\x5f\x50\x0c\x00\x00\x00";
+	int i;
+
+	ce_http_wire_close(&wire);
+	CHECK(ce_http_wire_start(&wire, CE_HTTP_MAX_BODY));
+	CHECK(!ce_http_wire_read(&wire, header, sizeof(header) - 1));
+	for (i = 0; i < sizeof(data) - 1; ++i)
+		CHECK(!ce_http_wire_read(&wire, data + i, 1));
+	CHECK(!ce_http_wire_end(&wire) && !ce_http_wire_decode(&wire));
+	CHECK(!strcmp(wire.body.source, "<p>Hello</p>"));
+}
+
+static void large_page(void)
+{
+	static const char header[] = OK "Content-Type: text/html; charset=UTF-8\r\n\r\n";
+	static const char text[] = "<p>one two three four five</p>";
+	char block[4096], *part;
+	int i, length, total = 0;
+
+	ce_http_wire_close(&wire);
+	CHECK(ce_http_wire_start(&wire, CE_HTTP_MAX_BODY));
+	CHECK(!ce_http_wire_read(&wire, header, sizeof(header) - 1));
+	CHECK(!ce_http_wire_read(&wire, "<script>", 8));
+	memset(block, 'x', sizeof(block));
+	for (i = 0; i < 140; ++i)
+		CHECK(!ce_http_wire_read(&wire, block, sizeof(block)));
+	CHECK(!ce_http_wire_read(&wire, "</script>", 9));
+	for (i = 0; i < 5000; ++i)
+		CHECK(!ce_http_wire_read(&wire, text, sizeof(text) - 1));
+	CHECK(!ce_http_wire_end(&wire) && !ce_http_wire_decode(&wire));
+	CHECK(wire.part_count == 10);
+	for (i = 0; i < wire.part_count; ++i) {
+		int j;
+		part = ce_http_wire_part(&wire, i, &length);
+		CHECK(part && length && !part[length]);
+		if (!i)
+			CHECK(!strcmp(part, wire.body.source));
+		for (j = 0; j < length; ++j)
+			CHECK(part[j] == text[total++ % (sizeof(text) - 1)]);
+		free(part);
+	}
+	CHECK(total == 5000 * (sizeof(text) - 1));
+}
+
 int main(void)
 {
 	good(OK "Content-Length: 5\r\n\r\nhello", "hello", 1);
@@ -87,6 +134,8 @@ int main(void)
 		CHECK(ce_http_wire_read(&wire, empty, 12) == CE_HTTP_OK);
 		CHECK(ce_http_wire_decode(&wire) == CE_HTTP_BAD_RESPONSE);
 	}
+	compressed_page();
+	large_page();
 	ce_http_wire_close(&wire);
 	return PASSED();
 }

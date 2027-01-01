@@ -1,5 +1,6 @@
 #include "test.h"
 #include "../http.h"
+#include "../article.h"
 #include "../cookie.h"
 #include "../gemini.h"
 #include "../gzip.h"
@@ -9,7 +10,7 @@
 
 #define OK "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
 
-static Char big[70000];
+static Char big[160000];
 
 static enum palm_http_state finish(struct palm_http *request)
 {
@@ -338,7 +339,7 @@ static void short_of_memory(struct palm_http *request, const Char *redirect, lon
 	UInt32 heap = stub_heap;
 	int sent = redirect ? 2 : 1;
 
-	strcpy(big, OK);
+	strcpy(big, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n");
 	if (length)
 		sprintf(big + strlen(big), "Content-Length: %ld\r\n", length);
 	strcat(big, "\r\n");
@@ -487,6 +488,131 @@ static void compression(void)
 		start += sprintf(big + start, "0Item\t/item\tz.com\t70\r\n");
 	palm_http_close(one("gopher://z.com/", big, -1, END_CLEAN, PALM_HTTP_DONE));
 	stub_heap = heap;
+}
+
+static void pollen_pages(void)
+{
+	CHECK(palm_http_set_proxy("192.168.250.1:8080"));
+	shows("http://example.org/", OK "\r\nx", -1, END_CLEAN, "x", false);
+	CHECK(!strstr(stub_sent[0], "X-Pollen:"));
+	palm_http_pollen_raw(true);
+	shows("http://example.org/", OK "\r\nx", -1, END_CLEAN, "x", false);
+	CHECK(strstr(stub_sent[0], "\r\nX-Pollen: raw\r\n"));
+	shows("http://192.168.250.1/go?u=test", OK "\r\nx", -1, END_CLEAN, "x", false);
+	CHECK(!strncmp(stub_sent[0], "GET /go?", 8) && !strstr(stub_sent[0], "X-Pollen:"));
+	CHECK(palm_http_set_proxy("example.org:8080"));
+	shows("http://example.org/", OK "\r\nx", -1, END_CLEAN, "x", false);
+	CHECK(!strstr(stub_sent[0], "X-Pollen:"));
+	CHECK(palm_http_set_proxy(""));
+	palm_http_pollen_raw(false);
+}
+
+static void articles(void)
+{
+	/* 60 KB of script followed by 3000 paragraphs. */
+	static const Char article_gzip[] =
+		"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xed\xc8\xc1\x09\x02\x31\x00\x44\xd1\x56"
+		"\xac\xc0\xc5\x7b\x08\x78\xf7\xa4\x15\xc4\xdd\xe0\x06\x16\x0c\x49\x40\xcb\x57\xb1"
+		"\x09\x85\xf7\x4f\x33\x2f\x8c\x32\xb6\x1c\x8f\x6d\x94\x79\xcb\x61\xfa\xde\xd0\xe7"
+		"\x56\xea\x88\x4f\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49"
+		"\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24"
+		"\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92"
+		"\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\x24\x49"
+		"\x92\x24\x49\x92\x24\x49\x92\x24\x49\x92\xa4\x1f\x2b\x4c\x7d\x6e\xa5\x8e\x18\xd6"
+		"\x43\xbc\x8c\xd4\x46\x98\xde\x2b\xd4\x78\xce\x69\x49\xd7\x2d\xef\x1e\xf7\xb6\xf4"
+		"\x7d\x98\x2a\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94\x52\x4a\x29\xa5\x94"
+		"\x52\x4a\xff\x5d\x4f\xa9\x8f\x5d\x4d\x2d\xdd\x5a\xaa\xeb\x07\x5f\xf8\xde\xf8\xd8"
+		"\x7a\xec\x01\x00";
+	struct palm_http *request;
+	struct article *a;
+	UInt16 i, length;
+	int count = 0, header;
+	Char *part, *p;
+
+	request = one("http://z.com/", big, gzip_reply(article_gzip, sizeof(article_gzip) - 1),
+		      END_CLEAN, PALM_HTTP_DONE);
+	CHECK(strstr(palm_http_body(request), "Next page"));
+	CHECK(palm_http_select_part(request, 2) && strstr(palm_http_body(request), "Previous page"));
+	a = palm_http_take_article(request);
+	CHECK(article_count(a) > 2);
+	palm_http_close(request);
+	for (i = 0; i < article_count(a); ++i) {
+		part = article_read(a, i, &length);
+		CHECK(part && length == strlen(part) && !strstr(part, "script"));
+		for (p = part; (p = strstr(p, "Readable")); p += 8)
+			++count;
+		if (i + 1 == article_count(a))
+			CHECK(strstr(part, "Last paragraph") && !strstr(part, "Next page"));
+		MemPtrFree(part);
+	}
+	CHECK(count == 3000);
+	article_close(a);
+
+	header = sprintf(big, OK "Transfer-Encoding: chunked\r\n\r\n10000\r\n");
+	memset(big + header, 'a', 65536);
+	strcpy(big + header + 65536, "\r\n0\r\n\r\n");
+	request = one("http://z.com/", big, -1, END_WAIT, PALM_HTTP_DONE);
+	CHECK(strstr(palm_http_body(request), "Next page"));
+	palm_http_close(request);
+	{
+		UInt32 heap = stub_heap;
+		stub_heap = 50000;
+		header = sprintf(big, OK "Content-Length: 30000\r\n\r\n");
+		memset(big + header, 'x', 30000);
+		request = one("http://z.com/", big, header + 30000, END_WAIT, PALM_HTTP_DONE);
+		CHECK(strstr(palm_http_body(request), "Next page"));
+		palm_http_close(request);
+		stub_heap = heap;
+	}
+	palm_http_reader(true);
+	request = one("http://z.com/", OK "\r\n<style>bad</style>good", -1, END_CLEAN, PALM_HTTP_DONE);
+	CHECK(!strcmp(palm_http_body(request), "good"));
+	palm_http_close(request);
+	palm_http_close(one("http://z.com/", big, gzip_reply(article_gzip, sizeof(article_gzip) - 2),
+			    END_CLEAN, PALM_HTTP_FAILED));
+	palm_http_reader(false);
+}
+
+static void downloads(void)
+{
+	const Char *error;
+	Char path[PALM_URL_CAPACITY];
+	struct palm_http *request;
+	int header = sprintf(big, "HTTP/1.1 200 OK\r\nContent-Type: application/x-pilot\r\n"
+				  "Content-Length: 158234\r\n\r\n");
+
+	memset(big + header, 'x', 158234);
+	request = one("http://hunke.ws/pda/files/pElinks-0.13.0-68k.prc", big,
+		      header + 158234, END_WAIT, PALM_HTTP_DOWNLOAD);
+	CHECK(palm_http_download_path(request, path));
+	CHECK(!strcmp(path, "/pElinks-0.13.0-68k.prc"));
+	CHECK(palm_http_download(request, NULL, &error));
+	CHECK(finish(request) == PALM_HTTP_DONE && palm_http_saved(request));
+	CHECK(palm_http_downloaded(request) == 158234);
+	palm_http_close(request);
+
+	request = one("http://192.168.250.1/go?u=wiki", "HTTP/1.0 200 OK\r\n"
+		      "Content-Type: application/vnd.palm\r\n"
+		      "Content-Disposition: attachment; filename=Earth.pdb\r\n\r\n",
+		      -1, END_WAIT, PALM_HTTP_DOWNLOAD);
+	CHECK(palm_http_download_path(request, path) && !strcmp(path, "/Earth.pdb"));
+	palm_http_close(request);
+	request = start("http://t.com/a/My%20Data.PDB?x=/bad#frag");
+	CHECK(palm_http_download_path(request, path) && !strcmp(path, "/My Data.PDB"));
+	palm_http_close(request);
+	request = start("http://t.com/a/..%2Fbad.prc");
+	CHECK(!palm_http_download_path(request, path) && !strcmp(path, "/download.dat"));
+	palm_http_close(request);
+	request = start("http://t.com/a/archive.zip");
+	CHECK(!palm_http_download_path(request, path) && !strcmp(path, "/archive.zip"));
+	palm_http_close(request);
 }
 
 static void closes(void)
@@ -641,8 +767,47 @@ static void timeouts(void)
 	palm_http_close(request);
 }
 
-int main(void)
+/* Optional captured gzip body for checking real HTML with the Palm renderer. */
+static void captured_article(const char *path)
 {
+	FILE *input = fopen(path, "rb");
+	const Char *error;
+	struct article *a = article_open(true, &error);
+	unsigned char widths[256];
+	int n, i, lines = 0, shortened = 0;
+
+	CHECK(input && a);
+	while ((n = fread(big, 1, 512, input)) > 0)
+		CHECK(article_write(a, big, n, &error));
+	CHECK(feof(input) && !fclose(input));
+	CHECK(article_finish(a, &error));
+	memset(widths, 6, sizeof(widths));
+	for (i = 0; i < article_count(a); ++i) {
+		UInt16 length;
+		Char *html = article_read(a, i, &length);
+		struct palm_page *page;
+
+		CHECK(html);
+		page = palm_page_render(html, length, widths, widths, 149, 1, PALM_READER_IMAGES, NULL);
+		CHECK(page);
+		lines += palm_page_lines(page);
+		shortened += palm_page_truncated(page);
+		if (!i)
+			printf("Title: %s\n", palm_page_title(page));
+		palm_page_free(page);
+		MemPtrFree(html);
+	}
+	printf("%d parts, %d lines, %d shortened\n", article_count(a), lines, shortened);
+	article_close(a);
+	CHECK(lines && !shortened);
+}
+
+int main(int argc, char **argv)
+{
+	int i;
+
+	for (i = 1; i < argc; ++i)
+		captured_article(argv[i]);
 	urls();
 	headers();
 	errors();
@@ -652,6 +817,9 @@ int main(void)
 	retries();
 	long_posts();
 	compression();
+	pollen_pages();
+	articles();
+	downloads();
 	closes();
 	private_input();
 	pins();

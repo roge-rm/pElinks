@@ -5,7 +5,7 @@ FLAGS = -g -O1 -std=gnu99 -Wall -Wno-multichar -Wno-unknown-pragmas -fno-strict-
 	-fsanitize=address,undefined -fno-sanitize-recover=all
 PALM = $(FLAGS) -I. -D__palmos__ -DPALM_OS5
 HEADERS = $(wildcard *.h ../*.h ../arm/bridge.h)
-NETWORK = $(addprefix $(OUT)/,http.o gopher.o gzip.o gemini.o cookie.o reader_decode.o reader.o \
+NETWORK = $(addprefix $(OUT)/,http.o article.o gopher.o gzip.o gemini.o cookie.o reader_decode.o reader.o \
 	reader_css.o stub.o)
 
 .PHONY: all test
@@ -28,6 +28,7 @@ $(OUT)/reader.o $(OUT)/reader_css.o: PALM = $(FLAGS)
 # The image decoder's asm line renames memset for the 68k compiler. A damaged JPEG can
 # overflow its sums, which only spoils the picture.
 $(OUT)/reader_decode.o: PALM += -w -fno-sanitize=signed-integer-overflow -fwrapv -DTEST_PALM_LIBC -I../../upstream/src '-Dasm(x)='
+$(OUT)/article.o: ../../shared/page_filter.h ../../shared/page_gzip.h
 $(OUT)/reader_decode.o: ../../ce/image_decode.c ../../ce/image_decode.h ../../upstream/src/terminal/stb_image.h
 
 $(OUT)/%.o: ../%.c $(HEADERS) Makefile | $(OUT)

@@ -38,6 +38,8 @@ The devices in the table were tested in [Frond](https://github.com/roge-rm/frond
 
 For HTTPS through Pollen, choose **Paired** or **Plain IR** in **Prefs > Settings**. In **Plain IR**, the link to Pollen is unencrypted.
 
+For Wikipedia over IR, enable **Settings > Dial-up > Web proxy** on Pollen and choose **Tab > Pollen Wikipedia** in pElinks. The web proxy uses plain HTTP over IR. [Reading large pages](palm/README.md#connect)
+
 ### Windows CE
 
 1. Extract the Windows CE ZIP, or the Handheld PC ARM ZIP for a Jornada 720, 728 or 820, and run this command on your computer:

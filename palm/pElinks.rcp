@@ -45,6 +45,12 @@ BEGIN
     MENUITEM "New tab" ID MenuNewTab
     MENUITEM "Switch tab..." ID MenuSwitchTab
     MENUITEM "Close tab" ID MenuCloseTab
+    MENUITEM SEPARATOR
+    MENUITEM "Pollen web" ID MenuPollen
+    MENUITEM "Pollen Wikipedia" ID MenuWiki
+    MENUITEM "Load images" ID MenuLoadImages
+    MENUITEM "Next page" ID MenuNextPart
+    MENUITEM "Previous page" ID MenuPrevPart
   END
   PULLDOWN "Prefs"
   BEGIN
@@ -195,6 +201,7 @@ BEGIN
   LABEL "Plain IR is unencrypted to Pollen." AUTOID AT (6 72) FONT 0
   CHECKBOX "Use page styles" ID SettingsStyles AT (6 82 AUTO 11)
   CHECKBOX "Load external stylesheets" ID SettingsExternal AT (6 93 AUTO 11)
+  CHECKBOX "Reader mode" ID SettingsReader AT (79 104 AUTO 11)
   CHECKBOX "Show images" ID SettingsImages AT (6 104 AUTO 11)
   CHECKBOX "Save browsing history" ID SettingsHistory AT (6 115 AUTO 11)
   CHECKBOX "Keep cookies between sessions" ID SettingsCookies AT (6 126 AUTO 11)
@@ -233,6 +240,7 @@ BEGIN
   TITLE "Proxy host:port"
   FIELD ID ProxyField AT (6 20 141 14) USABLE EDITABLE SINGLELINE UNDERLINED MAXCHARS 127
   GRAFFITISTATEINDICATOR AT (138 52)
+  CHECKBOX "Raw pages from Pollen" ID ProxyRaw AT (6 35 AUTO 11)
   BUTTON "OK" ID ProxyOK AT (7 49 37 13)
   BUTTON "Cancel" ID ProxyCancel AT (49 49 42 13)
 END
@@ -358,3 +366,17 @@ HEX "wTap" ID 1000 0x00 0x00 0x00 0x01
 
 #include "local.rcp"
 #include "secret.rcp"
+
+ALERT ID InstallAlert DEFAULTBUTTON 1 WARNING
+BEGIN
+  TITLE "Palm download"
+  MESSAGE "Install ^1 in internal memory? Only install files you trust."
+  BUTTONS "Install" "Cancel"
+END
+
+ALERT ID InstallCardAlert DEFAULTBUTTON 2 WARNING
+BEGIN
+  TITLE "Palm download"
+  MESSAGE "Install ^1 in internal memory? Only install files you trust."
+  BUTTONS "Install" "Save to card" "Cancel"
+END

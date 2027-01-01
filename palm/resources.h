@@ -48,6 +48,11 @@
 #define MenuExportBookmarks 1121
 #define MenuProxy 1122
 #define MenuClearCookies 1123
+#define MenuNextPart 1124
+#define MenuPrevPart 1125
+#define MenuPollen 1126
+#define MenuWiki 1127
+#define MenuLoadImages 1128
 
 #define AddressForm 1200
 #define AddressField 1201
@@ -75,6 +80,8 @@
 #define GeminiFullAlert 1507
 #define LowMemoryAlert 1508
 #define WebTextPartAlert 1509
+#define InstallAlert 1510
+#define InstallCardAlert 1511
 
 #define SettingsForm 1700
 #define SettingsDirect 1701
@@ -89,6 +96,7 @@
 #define SettingsCancel 1710
 #define SettingsHistory 1711
 #define SettingsCookies 1712
+#define SettingsReader 1713
 
 #define HistoryForm 1800
 #define HistoryList 1801
@@ -109,6 +117,7 @@
 #define ProxyField 2101
 #define ProxyOK 2102
 #define ProxyCancel 2103
+#define ProxyRaw 2104
 
 #define InputForm 2200
 #define InputField 2201

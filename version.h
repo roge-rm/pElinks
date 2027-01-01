@@ -1,6 +1,6 @@
 #ifndef PELINKS_VERSION_H
 #define PELINKS_VERSION_H
 
-#define PELINKS_VERSION "0.13.0"
+#define PELINKS_VERSION "0.14.0"
 
 #endif

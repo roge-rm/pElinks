@@ -83,6 +83,8 @@ static unsigned int style_revision;
 static unsigned int page_style_revision;
 struct ce_location current;
 static struct ce_history history;
+/* Keep temporary part numbers out of the saved history format. */
+static int history_parts[CE_HISTORY_LIMIT];
 /* The history entries that are places in the page on screen. */
 static int page_history_first;
 static int page_history_last;
@@ -164,6 +166,7 @@ struct browser_tab {
 	struct ce_stylesheets *stylesheets;
 	struct ce_location location;
 	struct ce_history history;
+	int history_parts[CE_HISTORY_LIMIT];
 	int page_history_first;
 	int page_history_last;
 	HBITMAP bitmaps[CE_PAGE_IMAGE_LIMIT];
@@ -811,6 +814,14 @@ static void record_visit(void)
 }
 
 /* Moves to an anchor, or back to another place in this page, and keeps the page and its forms. */
+static void visit_part(const struct ce_location *location, int navigation, int part)
+{
+	if (navigation < 0 && history.count && history.selected == CE_HISTORY_LIMIT - 1)
+		memmove(history_parts, history_parts + 1, (CE_HISTORY_LIMIT - 1) * sizeof(int));
+	ce_history_visit(&history, location, navigation);
+	history_parts[history.selected] = part;
+}
+
 static void move_in_page(HWND window, const char *url, int navigation)
 {
 	const struct ce_location *previous = ce_history_at(&history, navigation);
@@ -841,7 +852,7 @@ static void move_in_page(HWND window, const char *url, int navigation)
 		/* A full list drops its oldest entry. */
 		if (history.selected + 1 == CE_HISTORY_LIMIT)
 			page_history_first = int_max(0, page_history_first - 1);
-		ce_history_visit(&history, &target, NAV_OPEN);
+		visit_part(&target, NAV_OPEN, history_parts[history.selected]);
 		page_history_last = history.selected;
 	}
 	current = target;
@@ -968,7 +979,7 @@ static int display_page(HWND window, const char *url, char *header, char *source
 	has_match = 0;
 	if (navigation != NAV_RELAYOUT) {
 		typed_address[0] = 0;
-		ce_history_visit(&history, &current, navigation);
+		visit_part(&current, navigation, 0);
 		if (!reloaded)
 			page_history_first = page_history_last = history.selected;
 		record_visit();
@@ -1237,6 +1248,39 @@ static enum ce_http_error write_download(void *owner, const char *data, int leng
 	return ce_download_write(&download, data, length) ? CE_HTTP_OK : CE_HTTP_FILE_ERROR;
 }
 
+static void change_part(HWND window, int direction)
+{
+	const struct ce_http_response *response = displayed_response();
+	int index, length;
+	char *source;
+
+	if (!displayed_request || loading_page() || !response)
+		return;
+	index = response->part + direction;
+	if (index < 0 || index >= response->part_count)
+		return;
+	source = ce_http_part(displayed_request, index, &length);
+	if (!source) {
+		show_message(window, L"Could not read this part of the page.");
+		return;
+	}
+	stop_image_request();
+	ce_stylesheets_cancel(stylesheets);
+	if (!display_page(window, current.url, response->header, source, length,
+			  history.count ? history.selected : NAV_RELOAD)) {
+		free(source);
+		return;
+	}
+	ce_http_use_part(displayed_request, index, source, length);
+	history_parts[history.selected] = index;
+	page_history_first = page_history_last = history.selected;
+	current.top = 0;
+	current.active = -1;
+	place.kind = PLACE_NONE;
+	ce_history_update(&history, &current);
+	refresh_page(window);
+}
+
 static void save_current(HWND window)
 {
 	const struct ce_http_response *response = displayed_response();
@@ -1290,6 +1334,15 @@ static void step_request(HWND window, unsigned long now)
 	if (stage == CE_HTTP_COMPLETE) {
 		const struct ce_http_response *response = ce_http_response(pending_request);
 		struct ce_http_request *loaded = pending_request;
+		int part = ce_history_at(&history, pending_navigation) ? history_parts[pending_navigation] : 0;
+
+		if (part > 0 && part < response->part_count) {
+			int length;
+			char *source = ce_http_part(loaded, part, &length);
+
+			if (source)
+				ce_http_use_part(loaded, part, source, length);
+		}
 
 		pending_request = NULL;
 		if (settings.keep_cookies)
@@ -1320,6 +1373,9 @@ static void step_request(HWND window, unsigned long now)
 					response->length, pending_navigation)) {
 			clear_displayed_response();
 			displayed_request = loaded;
+			history_parts[history.selected] = response->part;
+			if (response->part_count > 1 && !response->part)
+				show_message(window, L"Use View > Next Part to keep reading.");
 			if (response->incomplete)
 				show_message(window, L"Page may be incomplete.");
 		} else {
@@ -2122,6 +2178,7 @@ static void switch_tab(HWND window, int destination, int closing)
 		source->page_style_revision = page_style_revision;
 		source->location = current;
 		source->history = history;
+		memcpy(source->history_parts, history_parts, sizeof(history_parts));
 		source->page_history_first = page_history_first;
 		source->page_history_last = page_history_last;
 		memcpy(source->bitmaps, image_bitmaps, sizeof(image_bitmaps));
@@ -2137,6 +2194,7 @@ static void switch_tab(HWND window, int destination, int closing)
 	page_style_revision = target->page_style_revision;
 	current = target->location;
 	history = target->history;
+	memcpy(history_parts, target->history_parts, sizeof(history_parts));
 	page_history_first = target->page_history_first;
 	page_history_last = target->page_history_last;
 	memcpy(image_bitmaps, target->bitmaps, sizeof(image_bitmaps));
@@ -2236,9 +2294,16 @@ static void file_menu(HWND window)
 static void add_view_menu(HMENU menu)
 {
 	HMENU view = CreatePopupMenu();
+	const struct ce_http_response *response = displayed_response();
 
 	if (!view)
 		return;
+	if (displayed_request && response && response->part_count > 1) {
+		AppendMenu(view, loading_page() || !response->part ? MF_GRAYED : MF_STRING,
+			   COMMAND_PREVIOUS_PART, L"Previous Part");
+		AppendMenu(view, loading_page() || response->part + 1 >= response->part_count ? MF_GRAYED : MF_STRING,
+			   COMMAND_NEXT_PART, L"Next Part");
+	}
 	AppendMenu(view, (loading_page() ? MF_GRAYED : MF_STRING) |
 		   (show_images ? MF_CHECKED : MF_UNCHECKED), COMMAND_IMAGES, L"Show Images");
 	AppendMenu(view, settings.css ? MF_CHECKED : MF_UNCHECKED, COMMAND_CSS, L"Use Page Styles");
@@ -2886,6 +2951,8 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message,
 		case COMMAND_ADD_BOOKMARK: add_bookmark(window); return 0;
 		case COMMAND_FIND: find_text(window, 0); return 0;
 		case COMMAND_IMAGES: toggle_images(window); return 0;
+		case COMMAND_PREVIOUS_PART: change_part(window, -1); return 0;
+		case COMMAND_NEXT_PART: change_part(window, 1); return 0;
 		case COMMAND_SAVE: save_current(window); return 0;
 		case COMMAND_PROXY: set_proxy(window); return 0;
 		case COMMAND_SAVE_HISTORY:

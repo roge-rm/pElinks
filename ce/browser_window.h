@@ -63,6 +63,8 @@ struct el_form_control;
 #define TOOLBAR_BOTTOM 1
 #define TOOLBAR_TWO_ROWS 2
 #endif
+#define COMMAND_PREVIOUS_PART 138
+#define COMMAND_NEXT_PART 139
 #define COMMAND_PROFILE 200
 
 struct toolbar_button {
